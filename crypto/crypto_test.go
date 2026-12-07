@@ -8,7 +8,6 @@ import (
 	"testing"
 )
 
-// setup makes Alice and Bob, each trusting the other's real public key.
 func setup(t *testing.T) (alice, bob *Identity, aliceContacts, bobContacts Contacts) {
 	t.Helper()
 	alice, _ = GenerateIdentity("alice")
@@ -16,7 +15,6 @@ func setup(t *testing.T) (alice, bob *Identity, aliceContacts, bobContacts Conta
 	return alice, bob, Contacts{"bob": bob.PublicKey()}, Contacts{"alice": alice.PublicKey()}
 }
 
-// handshake runs the full handshake and returns both ends.
 func handshake(t *testing.T) (a, b *Session) {
 	t.Helper()
 	alice, bob, ac, bc := setup(t)
@@ -73,11 +71,11 @@ func TestTamperedCiphertextRejected(t *testing.T) {
 func TestTamperedHeaderRejected(t *testing.T) {
 	a, b := handshake(t)
 	m, _ := a.Encrypt([]byte("hello"))
-	m.Seq = 99 // seq is in the AAD, so changing it breaks the tag
+	m.Seq = 99 
 	if _, err := b.Decrypt(m); !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("err = %v, want ErrDecrypt", err)
 	}
-	// The forged message must not have advanced the counter: the real one still works.
+	
 	m.Seq = 1
 	if _, err := b.Decrypt(m); err != nil {
 		t.Fatalf("genuine message rejected after forgery: %v", err)
@@ -104,7 +102,7 @@ func TestReplayRejected(t *testing.T) {
 
 func TestWrongKeyRejected(t *testing.T) {
 	a, _ := handshake(t)
-	_, otherBob := handshake(t) // a different session, so different keys
+	_, otherBob := handshake(t) 
 	m, _ := a.Encrypt([]byte("hello"))
 	if _, err := otherBob.Decrypt(m); !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("err = %v, want ErrDecrypt", err)
@@ -121,7 +119,7 @@ func TestOwnMessageCannotBeReflected(t *testing.T) {
 
 func TestImpersonationRejected(t *testing.T) {
 	_, bob, _, bc := setup(t)
-	mallory, _ := GenerateIdentity("alice") // claims to be alice, but has her own key
+	mallory, _ := GenerateIdentity("alice") 
 	_, hello, _ := StartHandshake(mallory, "bob")
 	if _, _, err := Respond(bob, bc, hello); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("err = %v, want ErrBadSignature", err)
@@ -141,7 +139,6 @@ func TestMITMSwappedEphemeralKeyRejected(t *testing.T) {
 	alice, bob, ac, bc := setup(t)
 	mitm, _ := GenerateIdentity("alice")
 
-	// Server swaps Alice's ephemeral key for its own but keeps Alice's signature.
 	in, hello, _ := StartHandshake(alice, "bob")
 	_, fake, _ := StartHandshake(mitm, "bob")
 	hello2 := *hello
@@ -150,7 +147,6 @@ func TestMITMSwappedEphemeralKeyRejected(t *testing.T) {
 		t.Fatalf("swapped hello: err = %v, want ErrBadSignature", err)
 	}
 
-	// Server swaps Bob's ephemeral key in the reply.
 	_, reply, _ := Respond(bob, bc, hello)
 	reply2 := *reply
 	reply2.EphPub = fake.EphPub
@@ -164,7 +160,7 @@ func TestReplyFromOldSessionRejected(t *testing.T) {
 	_, oldHello, _ := StartHandshake(alice, "bob")
 	_, oldReply, _ := Respond(bob, bc, oldHello)
 
-	in, _, _ := StartHandshake(alice, "bob") // new session
+	in, _, _ := StartHandshake(alice, "bob") 
 	if _, err := in.Finish(ac, oldReply); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("err = %v, want ErrBadSignature", err)
 	}
@@ -195,12 +191,26 @@ func TestIdentityAndContactsSaveLoad(t *testing.T) {
 }
 
 func TestHKDFMatchesRFC5869(t *testing.T) {
-	// RFC 5869, Appendix A.1 (test case 1)
 	ikm := bytes.Repeat([]byte{0x0b}, 22)
 	salt, _ := hex.DecodeString("000102030405060708090a0b0c")
 	info, _ := hex.DecodeString("f0f1f2f3f4f5f6f7f8f9")
 	want := "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
 	if got := hex.EncodeToString(hkdfSHA256(ikm, salt, info, 42)); got != want {
 		t.Fatalf("HKDF output wrong:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestLoginProof(t *testing.T) {
+	alice, _ := GenerateIdentity("alice")
+	ch := []byte("0123456789abcdef0123456789abcdef")
+	p := alice.SignLogin(ch)
+	if !VerifyLogin("alice", ch, p) {
+		t.Fatal("valid login rejected")
+	}
+	if VerifyLogin("bob", ch, p) {
+		t.Fatal("login accepted under another name")
+	}
+	if VerifyLogin("alice", []byte("other challenge................."), p) {
+		t.Fatal("login replayed with another challenge")
 	}
 }

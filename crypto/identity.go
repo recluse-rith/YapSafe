@@ -1,6 +1,3 @@
-// Package crypto is the YapSafe crypto core: identity keys, the signed
-// handshake, session key derivation and message encryption.
-// See PROTOCOL.md for the protocol this code implements.
 package crypto
 
 import (
@@ -15,18 +12,14 @@ import (
 	"strings"
 )
 
-// Identity is a user's long-term Ed25519 key pair plus their user ID.
 type Identity struct {
 	ID         string
 	PrivateKey ed25519.PrivateKey
 }
 
-// PublicKey returns the public half, which is what you share with contacts.
 func (id *Identity) PublicKey() ed25519.PublicKey {
 	return id.PrivateKey.Public().(ed25519.PublicKey)
 }
-
-// GenerateIdentity makes a fresh Ed25519 identity for userID.
 func GenerateIdentity(userID string) (*Identity, error) {
 	if userID == "" {
 		return nil, errors.New("user ID must not be empty")
@@ -40,11 +33,9 @@ func GenerateIdentity(userID string) (*Identity, error) {
 
 type identityFile struct {
 	ID   string `json:"id"`
-	Seed []byte `json:"seed"` // 32-byte Ed25519 seed, base64 in JSON
+	Seed []byte `json:"seed"`
 }
 
-// Save writes the identity to path, readable only by the owner (0600).
-// The file holds the private key: never commit it or send it anywhere.
 func (id *Identity) Save(path string) error {
 	data, err := json.MarshalIndent(identityFile{ID: id.ID, Seed: id.PrivateKey.Seed()}, "", "  ")
 	if err != nil {
@@ -53,7 +44,6 @@ func (id *Identity) Save(path string) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-// LoadIdentity reads an identity written by Save.
 func LoadIdentity(path string) (*Identity, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -69,9 +59,6 @@ func LoadIdentity(path string) (*Identity, error) {
 	return &Identity{ID: f.ID, PrivateKey: ed25519.NewKeyFromSeed(f.Seed)}, nil
 }
 
-// Fingerprint is a short, human-comparable form of a public key
-// (first 16 bytes of SHA-256, hex, in groups of 4). Users compare these
-// in person before adding each other as trusted contacts.
 func Fingerprint(pub ed25519.PublicKey) string {
 	sum := sha256.Sum256(pub)
 	h := hex.EncodeToString(sum[:16])
@@ -82,12 +69,8 @@ func Fingerprint(pub ed25519.PublicKey) string {
 	return strings.Join(groups, " ")
 }
 
-// Contacts maps a user ID to the Ed25519 public key we trust for them.
-// A handshake from anyone not in here, or signed by a different key, is rejected.
 type Contacts map[string]ed25519.PublicKey
 
-// LoadContacts reads a JSON file of {"user_id": "<base64 public key>"}.
-// A missing file gives an empty contact list.
 func LoadContacts(path string) (Contacts, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -110,7 +93,6 @@ func LoadContacts(path string) (Contacts, error) {
 	return c, nil
 }
 
-// Save writes the contacts to path as JSON.
 func (c Contacts) Save(path string) error {
 	raw := map[string][]byte{}
 	for id, k := range c {
@@ -121,4 +103,21 @@ func (c Contacts) Save(path string) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+const labelLogin = "YapSafe-v1|login"
+
+// LoginProof answers the relay's challenge, so nobody can log in under someone else's name.
+type LoginProof struct {
+	PublicKey ed25519.PublicKey `json:"public_key"`
+	Sig       []byte            `json:"signature"`
+}
+
+func (id *Identity) SignLogin(challenge []byte) *LoginProof {
+	return &LoginProof{PublicKey: id.PublicKey(), Sig: ed25519.Sign(id.PrivateKey, concat([]byte(labelLogin), challenge, []byte(id.ID)))}
+}
+
+func VerifyLogin(name string, challenge []byte, p *LoginProof) bool {
+	return len(p.PublicKey) == ed25519.PublicKeySize &&
+		ed25519.Verify(p.PublicKey, concat([]byte(labelLogin), challenge, []byte(name)), p.Sig)
 }

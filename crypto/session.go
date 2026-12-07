@@ -14,26 +14,22 @@ var (
 	ErrDecrypt = errors.New("decryption failed: message was tampered with or used the wrong key")
 )
 
-// Message is an encrypted chat message. The server can see every field
-// but cannot read or undetectably change the plaintext.
 type Message struct {
 	From       string `json:"from"`
 	To         string `json:"to"`
 	Seq        uint64 `json:"seq"`
-	Nonce      []byte `json:"nonce"`      // 12 random bytes
-	Ciphertext []byte `json:"ciphertext"` // AES-256-GCM output, tag included
+	Nonce      []byte `json:"nonce"`      
+	Ciphertext []byte `json:"ciphertext"` 
 }
 
-// Session is an established secure channel with one peer.
-// It is safe to call Encrypt and Decrypt from different goroutines.
 type Session struct {
 	MyID, PeerID string
 
 	mu      sync.Mutex
-	send    cipher.AEAD // key for my -> peer
-	recv    cipher.AEAD // key for peer -> my
-	sendSeq uint64      // last seq I sent
-	lastSeq uint64      // last seq I accepted from peer
+	send    cipher.AEAD 
+	recv    cipher.AEAD 
+	sendSeq uint64      
+	lastSeq uint64      
 }
 
 func newSession(myID, peerID string, shared, ephA, ephB []byte, iAmInitiator bool) (*Session, error) {
@@ -57,14 +53,13 @@ func newSession(myID, peerID string, shared, ephA, ephB []byte, iAmInitiator boo
 }
 
 func newGCM(key []byte) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(key) // 32-byte key -> AES-256
+	block, err := aes.NewCipher(key) 
 	if err != nil {
 		return nil, err
 	}
 	return cipher.NewGCM(block)
 }
 
-// Encrypt seals plaintext into a Message for the peer.
 func (s *Session) Encrypt(plaintext []byte) (*Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,10 +73,6 @@ func (s *Session) Encrypt(plaintext []byte) (*Message, error) {
 	return m, nil
 }
 
-// Decrypt checks and opens a Message from the peer. Order matters:
-//  1. reject old seq (replay),
-//  2. GCM Open with the AAD (tampering / wrong key),
-//  3. only then remember seq, so a forged message can't push the counter forward.
 func (s *Session) Decrypt(m *Message) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -102,8 +93,6 @@ func (s *Session) Decrypt(m *Message) ([]byte, error) {
 	return pt, nil
 }
 
-// aad = len(from) || from || len(to) || to || seq.
-// Length prefixes stop "ab"+"c" and "a"+"bc" from producing the same bytes.
 func aad(from, to string, seq uint64) []byte {
 	b := binary.BigEndian.AppendUint16(nil, uint16(len(from)))
 	b = append(b, from...)

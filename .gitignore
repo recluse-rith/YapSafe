@@ -1,0 +1,25 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.metadata
+**/flutter/ephemeral/
+**/Flutter/ephemeral/
+
+# Platform build output
+macos/Pods/
+macos/.symlinks/
+windows/flutter/ephemeral/
+linux/flutter/ephemeral/
+
+# Go
+relay_go/relay-users.json
+relay_go/*.test
+relay_go/yapsafe-server
+
+# OS
+.DS_Store

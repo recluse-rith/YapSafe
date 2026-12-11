@@ -171,7 +171,6 @@ class RelayController extends ChangeNotifier {
   YSession? _session;
   YSession? _next;
   Initiator? _pending;
-  HandshakeMsg? _pendingHello; // hello received before we verified the peer
   bool get initiator => myId.compareTo(peerId) < 0;
 
   /// If there is exactly one other identity on this device, suggest it as peer.
@@ -195,7 +194,6 @@ class RelayController extends ChangeNotifier {
   bool awaitingApproval = false; // initiator waiting for connaccept
   IncomingRequest? incomingRequest; // responder must Accept/Reject
   String? _pendingRequestId; // our outgoing request id (hex)
-  DateTime? _pendingRequestAt;
   final Set<String> _seenRequestIds = {};
 
   // Structured, real crypto/protocol events + real counters for the dashboard.
@@ -263,7 +261,6 @@ class RelayController extends ChangeNotifier {
     awaitingApproval = false;
     incomingRequest = null;
     _pendingRequestId = null;
-    _pendingRequestAt = null;
     _seenRequestIds.clear();
   }
 
@@ -309,7 +306,6 @@ class RelayController extends ChangeNotifier {
     handshakeVerifiedFingerprint = null;
     needsVerification = false;
     fetchingKey = false;
-    _pendingHello = null;
     _resetApproval();
 
     final parts = serverAddr.split(':');
@@ -349,7 +345,6 @@ class RelayController extends ChangeNotifier {
       sessionStartedAt = null;
     }
     _pending = null;
-    _pendingHello = null;
     needsVerification = false;
     fetchingKey = false;
     _resetApproval();
@@ -536,7 +531,6 @@ class RelayController extends ChangeNotifier {
     ]);
     final sig = await identity!.sign(msg);
     _pendingRequestId = ridHex;
-    _pendingRequestAt = DateTime.fromMillisecondsSinceEpoch(now);
     awaitingApproval = true;
     approved = false;
     _send({

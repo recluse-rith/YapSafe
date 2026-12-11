@@ -402,7 +402,7 @@ to the VM itself.
 ## Automated tests
 
 ```bash
-cd /Users/rith/YapSafe
+cd ~/YapSafe
 flutter analyze
 flutter test
 flutter build macos --debug      # or: flutter build linux --debug / flutter build windows --debug

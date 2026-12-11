@@ -1,12 +1,13 @@
 # Security Test Results
 
-All commands were run from this repository on macOS. Results below reflect the
-actual runs for this revision (branch `test`).
+All commands below were run from this repository on macOS. The equivalent Linux
+and Windows commands are documented in the README. Results reflect the actual runs
+for this revision (branch `test` / `main`).
 
 ## Commands
 
 ```bash
-cd /Users/rith/YapSafe
+cd ~/YapSafe
 flutter analyze
 flutter test
 flutter build macos --debug

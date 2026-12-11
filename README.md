@@ -1,288 +1,274 @@
-# YapSafe V2 — Interactive Educational E2E Cryptography Platform
+# YapSafe — Interactive Secure Messaging
 
-YapSafe is an end-to-end encrypted desktop messenger **built to be inspected**. Two
-users talk through an untrusted relay while the app *shows* the real cryptographic
-operations: the connection approval, the signed X25519 handshake, HKDF key
-derivation, AES-256-GCM message encryption, and replay/tamper rejection.
+YapSafe is an end-to-end encrypted desktop messenger **built to be inspected**.
+Two people talk through an untrusted relay while the app shows the real
+cryptographic operations as they happen: signed connection approval, the signed
+X25519 handshake, HKDF key derivation, AES-256-GCM message encryption, and the
+rejection of tampered or replayed packets.
 
 It is an **educational prototype**, not a production messenger and not
-Signal-equivalent. Every "secure" indicator in the UI is derived from actual
+Signal-equivalent. Every "secure" indicator in the UI is derived from real
 runtime events — never hardcoded.
 
-> A Flutter desktop client (macOS / Windows / Linux) plus a Go relay and Go CLI
-> reference client. The Flutter and Go clients speak the same wire protocol and
-> are proven to interoperate by tests.
+> Flutter desktop client (macOS / Windows / Linux), a Go TCP relay and a Go CLI
+> reference client. The Flutter and Go clients share the same wire protocol.
 
-## Educational objectives
+## What you see in the app
 
-- Understand how an authenticated, forward-secret session is established.
-- See the difference between **encoding** (base64/hex) and **encryption**.
-- Observe ciphertext on the wire with Wireshark and confirm plaintext never leaves
-  the endpoint.
-- Learn why signatures + trusted fingerprints defeat impersonation and MITM.
-- Run controlled attacks (tamper, replay, MITM) and watch the real client reject them.
+Exactly three sections:
 
-## Branding / logo
+1. **Secure Chat** — the whole conversation experience: relay connection, starting
+   a session, receiving incoming requests automatically, the progressive
+   cryptographic handshake, messaging, inline message inspection and bilateral
+   session termination.
+2. **Security Lab** — three self-contained experiments that run the real
+   cryptography locally (tampering, replay, identity substitution), plus a compact
+   Wireshark helper.
+3. **Settings** — identity and public key (QR), trusted contacts, relay address,
+   theme, reduce-motion, About.
 
-The application expects the supplied logo at
-`assets/branding/yapsafe_logo.jpg` (registered in `pubspec.yaml`, bundled locally,
-no internet needed). **That file was not present in the repository at build time**, so
-the app renders a clean wordmark/lock fallback instead of substituting an unrelated
-image. Drop the real file at that path and it is used automatically (startup, sidebar,
-settings, About) — no code change required. See `assets/branding/README.txt`.
+There are no quizzes or course screens.
 
-## Features
+## Core concepts
 
-Premium six-section desktop experience (left navigation, persistent status):
+### Relay connectivity is not a peer session
 
-1. **Secure Chat** — contact list, trusted/online indicators, encrypted conversation,
-   composer locked until a real secure session exists, and an "Inspect Encryption" flow.
-2. **Connection Explorer** — event-driven visualization of the real session setup with
-   **live mode + step-by-step playback** (play/pause/prev/next/restart/speed).
-3. **Message Inspector** — clickable encryption/decryption pipeline (plaintext → UTF-8 →
-   seq/nonce → AAD → AES-256-GCM → ciphertext+tag → transmit → auth/replay → decrypt),
-   with Base64/Hex toggle and Sender/Relay/Receiver perspectives.
-4. **Security Lab** — run tamper/replay/MITM against the local relay and observe real
-   rejections; PASS/FAIL assessment from actual events.
-5. **Network Observatory** — application-layer packet inspector (search, pause, clear,
-   copy) plus a dynamic Wireshark helper (`tcp.port == <configured port>`).
-6. **Settings** — identity/public key (QR), contact management, relay address,
-   dark/light theme, reduce-motion, About.
+Both clients connect to the relay independently. A relay connection gives you
+presence and a key directory — nothing else. A secure session starts only when
+someone requests a conversation and the other side approves it.
 
-Plus: dark and light themes, a branded startup screen, and per-screen security
-indicators driven by real runtime events/counters.
+- **Alice** connects, enters Bob's ID and taps **Request secure session**.
+- **Bob** does not select Alice or press connect. While connected to the relay he
+  automatically receives a popup with Alice's identity, fingerprint, signature
+  result and trust status.
+- Bob accepts or rejects. Rejecting does **not** disconnect either user from the
+  relay.
 
-## Supported platforms
+### Approval is not verification
 
-- **macOS desktop** — verified in this repository (built + tested here).
-- **Windows / Linux desktop** — platform folders are included; builds must be run on
-  those OSes / CI and are marked *unverified* here (no toolchain in this environment).
-- **Not Flutter web** (the client uses raw TCP sockets via `dart:io`).
+Approving a connection authorizes *one session*. It does not mark the identity as
+verified. Fingerprint verification is a separate, explicit action; the popup and
+chat surface say so.
 
-## Architecture
+If the relay later returns a **different public key** for a pinned contact,
+YapSafe refuses to use it silently: the pending handshake is aborted, a warning
+is shown, and the new key is only accepted after the user explicitly verifies the
+new fingerprint out of band. A live, already-authenticated session is not broken
+by a directory change (its keys came from the authenticated handshake).
+
+### Progressive handshake visualization
+
+The chat area shows a CLI-inspired `connection.log` built from the **actual
+recorded protocol events**:
 
 ```
-┌───────────────┐   signed+encrypted JSON over TCP   ┌───────────────┐
-│  Flutter      │ ─────────────────────────────────▶ │  Go relay     │
-│  client A     │                                     │ (untrusted)   │
-│  (Dart crypto)│ ◀───────────────────────────────── │ routes only   │
-└───────────────┘                                     └───────┬───────┘
-        ▲                                                     │
-        │                ┌───────────────┐                    │
-        └── same protocol│  Go CLI       │◀───────────────────┘
-                         │  client (ref) │
-                         └───────────────┘
+[✓] Connected to relay
+[✓] Ed25519 identity authenticated with relay
+[✓] Peer public key retrieved
+[✓] Signed connection request transmitted
+[·] Waiting for bob's approval…
+[✓] Connection approved
+[✓] Ephemeral X25519 key pair generated
+...
+[✓] SECURE SESSION ESTABLISHED
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/PROTOCOL.md](docs/PROTOCOL.md).
+Events are recorded immediately (the protocol is never artificially slowed) but
+are revealed progressively at **Slow / Normal / Fast** (3 s / 2 s / 0.7 s) or
+**Skip**. Real waiting states (fetching a key, waiting for approval) are shown as
+they happen; a failed step stops the successful progression and is displayed as
+an error. Public values (fingerprints, keys, signatures, request ids, session id)
+are shown; private keys, the shared secret and session keys are always masked.
 
-## Cryptographic algorithms
+The composer only becomes available after the real authenticated session exists
+**and** the visualization has completed or been skipped.
+
+### Bilateral termination
+
+Either participant can press **End session**. The local session is invalidated
+immediately, then an **authenticated, session-bound termination notice** is sent:
+
+- signature = Ed25519 over `label || session_id || from || to`
+  (length-prefixed fields),
+- `session_id` = a public identifier derived independently from the X25519 shared
+  secret with a dedicated HKDF label (it exposes no key bytes),
+- the remote endpoint verifies the signature, matches the session id to its
+  current session, and invalidates it.
+
+An old termination notice cannot end a newer session (different session id), and
+duplicate deliveries are ignored. Both users stay connected to the relay and need
+a fresh approval + fresh ephemeral keys for another conversation.
+
+Limitation: a malicious relay can drop the termination notice. The local side
+still stops immediately, and relay disconnection also invalidates the session, but
+remote termination cannot be *guaranteed* against a relay that silently drops
+packets. This is documented rather than hidden.
+
+### Inline message inspection
+
+Clicking any message bubble opens a compact inspector inside Secure Chat: plaintext
+at the local endpoint, UTF-8 length, sequence number, nonce, AAD, AES-256-GCM
+ciphertext, 16-byte authentication tag, the authentication/replay result and
+Sender / Relay / Receiver perspectives. Base64 or hex can be selected. Session
+keys are never shown.
+
+### Security Lab
+
+Each experiment is self-contained and runs the real protocol code in an isolated
+in-process session — no global attack mode, no live conversation affected.
+
+- **Message tampering** — an authentic packet decrypts; flipping one ciphertext
+  bit makes GCM authentication fail. Actual packet data is displayed.
+- **Replay** — repeated *plaintext* is accepted (new nonce, new sequence number);
+  re-delivering the **exact same encrypted packet** is rejected because its
+  sequence number was already seen.
+- **Identity substitution / MITM** — a substituted ephemeral key breaks the
+  Ed25519 signature; a different identity key claiming the same name fails the
+  pinned-fingerprint check. The first-contact TOFU limitation is stated explicitly.
+
+### Wireshark
+
+`Security Lab → Wireshark observation` shows the current relay address/port, the
+recommended capture interface (`lo0` on macOS), a copyable display filter
+(`tcp.port == <configured port>`) and a capture command. Wireshark remains the
+independent observation tool — YapSafe does not reimplement packet analysis.
+
+## Cryptography
 
 | Purpose | Algorithm |
 |---|---|
 | Identity / signatures | Ed25519 |
 | Ephemeral key exchange | X25519 |
-| Session key derivation | HKDF-SHA256 (64 bytes → 2 directional keys) |
+| Session key derivation | HKDF-SHA256 (64 bytes → two directional keys) |
+| Session identifier | separate HKDF-SHA256 output (16 bytes, public) |
 | Authenticated encryption | AES-256-GCM |
 | Replay protection | 64-bit sequence numbers bound in the AAD |
+| Signed protocol fields | length-prefixed encoding (unambiguous) |
 
-All primitives use established libraries (`dart:cryptography`, Go stdlib). No
-primitive is hand-implemented (HKDF is composed from stdlib HMAC in both clients).
+All primitives come from established libraries (`package:cryptography`, Go
+stdlib). HKDF is composed from standard HMAC-SHA256.
 
-## Prerequisites & exact versions
+## Branding
 
-- Flutter **3.22+** (developed/verified on **3.44.5 / Dart 3.12.2**).
-- Go **1.20+** (verified on **1.27.3**). `crypto/ecdh` requires 1.20.
-- Dart packages (see `pubspec.yaml`): `cryptography ^2.7.0`, `crypto ^3.0.3`,
-  `qr_flutter ^4.1.0`, `path_provider ^2.1.4`. `pubspec.lock` is committed.
-- Go modules: standard library only (no third-party deps).
+The supplied logo is expected at `assets/branding/yapsafe_logo.jpg` and is
+registered in `pubspec.yaml`. It is displayed on the startup screen, in the
+sidebar and in Settings. If the file is absent the existing clean lock/wordmark
+fallback is used automatically — no code change is required. No substitute logo
+is generated. See `assets/branding/README.txt`.
 
-### Platform toolchains
+## Building and running
 
-- **macOS:** Xcode + Command Line Tools. Network entitlement already configured in
-  `macos/Runner/*.entitlements` (`com.apple.security.network.client`).
-- **Windows:** Visual Studio 2022 with *Desktop development with C++*.
-- **Linux:** `clang cmake ninja-build pkg-config libgtk-3-dev` (e.g.
-  `sudo apt install ...`).
-
-## Installation
+Prerequisites: Flutter 3.22+ (verified on 3.44.5 / Dart 3.12.2) and Go 1.20+
+(verified on 1.27.3).
 
 ```bash
-git clone -b test https://github.com/recluse-rith/YapSafe
-cd YapSafe
-git checkout test
+cd /Users/rith/YapSafe
 flutter pub get
+flutter build macos --debug
 ```
 
-No pre-existing identity files are required: identities are generated in-app
-(Flutter) or via `client init` (Go). Never commit `*.key` files.
+### First-time profiles
 
-## Run
+Launch the app once and create both identities (`alice`, then *Settings →
+Switch identity* → create `bob`). After that, both profiles are persisted on this
+machine and the scripts select them automatically via `YAPSAFE_PROFILE`.
 
-### 1. Relay (Terminal 1)
+### Three-terminal workflow
+
+Terminal 1 — relay:
 
 ```bash
-cd relay_go
-go run ./cmd/server -addr :7001
+cd /Users/rith/YapSafe
+bash scripts/run_relay.sh
 ```
 
-Port **7001** (macOS AirPlay owns 7000). Use a fresh key-pin file with
-`-users demo-users.json` if a name is already pinned to another key.
-
-### 2. Flutter app — run two independent identities (Alice + Bob)
-
-The app supports **explicit profile selection** via the `YAPSAFE_PROFILE`
-environment variable, so two instances get independent identities without rebuilding.
-
-**First time only:** build once and create both identities in the app (in one window:
-generate `alice`, then *Settings → Switch identity* → generate `bob`). After that,
-both profiles persist and the launcher scripts select them automatically.
-
-macOS helper scripts (after `flutter build macos --debug`):
+Terminal 2 — Alice:
 
 ```bash
-# optional convenience relay launcher (port 7001)
-./scripts/run_relay.sh
-
-# Terminal A: Alice           Terminal B: Bob
-./scripts/run_alice.sh          ./scripts/run_bob.sh
-# or launch both at once:
-./scripts/run_both.sh
+cd /Users/rith/YapSafe
+bash scripts/run_alice.sh
 ```
 
-Prefer to launch manually? Use the same env var, or `open -n` and pick the profile:
+Terminal 3 — Bob:
 
 ```bash
-YAPSAFE_PROFILE=alice build/macos/Build/Products/Debug/yapsafe_app.app/Contents/MacOS/yapsafe_app &
-YAPSAFE_PROFILE=bob   build/macos/Build/Products/Debug/yapsafe_app.app/Contents/MacOS/yapsafe_app &
-# alternative (then choose the profile in the startup picker):
-open -n build/macos/Build/Products/Debug/yapsafe_app.app
+cd /Users/rith/YapSafe
+bash scripts/run_bob.sh
 ```
 
-Profiles are isolated: identities live in one keyed store but **keys are per-profile**,
-and contacts/verified-fingerprints are stored in per-profile files
-(`contacts_<id>.json`, `verified_<id>.json`). Both instances connect to the same relay.
+`bash scripts/run_both.sh` launches both at once. On other OSes use
+`flutter run -d windows|linux` and set `YAPSAFE_PROFILE=alice|bob`.
 
-On other OSes use `flutter run -d windows|linux`; set `YAPSAFE_PROFILE=alice`/`bob`
-in the environment (or pick the profile at startup) for the second instance.
+### Establish a conversation
 
-### 3. Establish an approved secure session
-
-1. In each window pick/create an identity (`alice`, `bob`).
-2. Both: Relay `localhost:7001`, Peer ID = the other user, tap **Connect**.
-3. The app auto-fetches the peer key. Compare the **fingerprint** and tap
-   **"I verified — trust this key"** on both.
-4. The initiator sends an authenticated **connection request**. The responder sees a
-   popup with the requester's name, verification status and fingerprint → **Accept**
-   or **Reject**. (A saved contact does not auto-authorize a new session.)
-5. Once accepted, the X25519 handshake runs automatically and the chat input appears
-   when the session is **secure** (keys confirmed).
-
-### Send encrypted messages
-
-Type in the composer at the bottom once "secure session" is shown. Tap a bubble →
-**Message Inspector**.
-
-### The six sections (left navigation + persistent status)
-
-- **Secure Chat** — pick a peer, Connect, verify fingerprint, approve, chat. Tap a
-  message → **Inspect Encryption**.
-- **Connection Explorer** — real protocol stages; use **Live mode** or the playback
-  controls (play/pause/prev/next/restart/speed) to step through the exact events.
-- **Message Inspector** — the actual encryption lifecycle with Base64/Hex and
-  Sender/Relay/Receiver perspectives.
-- **Security Lab** — run `tamper`, `replay`, `mitm` and watch the real client reject them.
-- **Network Observatory** — application-layer packet list (search/pause/clear/copy) and
-  a Wireshark helper whose filter follows the configured port.
-- **Settings** — identity + QR, contacts, relay address, dark/light theme,
-  reduce-motion, About.
-
-Security indicators (verified, approved, secure, replays rejected, auth failures) are
-shown inside each screen and in the sidebar — driven by real runtime events.
-
-### Wireshark / packet capture
-
-See [docs/WIRESHARK_GUIDE.md](docs/WIRESHARK_GUIDE.md). Quick version:
-- macOS: `sudo tcpdump -i lo0 -A tcp port 7001`
-- Linux: `sudo tcpdump -i lo -A tcp port 7001`
-- Windows: Wireshark + Npcap, loopback adapter, filter `tcp.port == 7001`
-
-You will see base64 ciphertext, nonces, seq numbers, public keys and signatures —
-never the message text. Metadata (who/when/size) remains visible.
-
-### Go CLI (reference client)
-
-```bash
-cd relay_go
-go run ./cmd/client init alice
-go run ./cmd/client init bob
-# add each other's public keys (printed by init), then:
-go run ./cmd/client chat -id alice -peer bob
-go run ./cmd/client chat -id bob -peer alice
-```
+1. Alice and Bob each connect to `localhost:7001` (Secure Chat → **Connect to
+   relay**). Bob does not select a peer.
+2. Alice types Bob's ID and taps **Request secure session**.
+3. Alice compares Bob's fingerprint and taps **I verified — trust key** (first
+   contact).
+4. Bob automatically receives the popup; he reviews the fingerprint, verification
+   status and signature result, then accepts or rejects.
+5. Both clients show the progressive handshake; messaging unlocks when the
+   authenticated session is established and the visualization is complete.
+6. Either side can press **End session**. Both return to "connected to relay,
+   no session".
 
 ## Automated tests
 
 ```bash
-# Go
-cd relay_go && go test ./... && go test -race ./crypto/ && go vet ./...
-# Flutter
-cd .. && flutter analyze && flutter test
+cd /Users/rith/YapSafe
+flutter analyze
+flutter test
+flutter build macos --debug
+
+cd relay_go
+go vet ./...
+go test ./...
+go test -race ./...
 ```
 
-`test/integration_test.dart` builds and starts the Go relay and proves: verify →
-approve → handshake → bidirectional chat; rejected approval never establishes a
-session; tampered and replayed ciphertext are rejected.
+Actual results for this revision are recorded in
+[docs/SECURITY_TESTS.md](docs/SECURITY_TESTS.md). The suites cover:
 
-`test/responsive_test.dart` pumps the full UI and every section at **800×600,
-1024×768, 1280×800, 1440×900 and 1920×1080**, failing if **any** RenderFlex
-overflow (or other layout exception) occurs. The layout adapts with `LayoutBuilder`
-breakpoints: the sidebar collapses to an icon rail under 1100px wide, secondary
-panels collapse into sheets, multi-column views stack, and long cryptographic
-values scroll inside their own containers.
+- exactly three navigation sections,
+- relay-only connection and automatic incoming requests without peer preselection,
+- approval and rejection, progressive handshake visualization,
+- messaging unavailable before the authenticated session,
+- bidirectional encrypted communication,
+- Alice- and Bob-initiated termination, rejection of packets from terminated
+  sessions, and stale termination notices against newer sessions,
+- reconnection with fresh keys and a new session id,
+- verified public-key substitution rejection,
+- inline message inspection,
+- repeated legitimate plaintext accepted, duplicated packets rejected,
+- tampered packet rejection, lab isolation and responsive layouts.
 
-## Troubleshooting
-
-- **`SocketException ... errno = 1` (macOS)** — sandbox blocked sockets; ensure
-  `com.apple.security.network.client` is set in both entitlements, then rebuild.
-- **`bind: address already in use`** — a relay already runs on the port. Stop it
-  (`lsof -nP -iTCP:7001 -sTCP:LISTEN` → `kill <pid>`) or use another port.
-- **`no key known for <peer> yet`** — the peer must Connect once so the relay learns
-  their key.
-- **`<name> is registered with a different key`** — the relay pinned that name to a
-  different key. Keep the original identity or start the relay with `-users demo-users.json`.
-- **`connection not approved`** — accept the approval popup on the responder side.
-- **`peer is not a trusted contact`** — wrong Peer ID or the key isn't fetched yet;
-  Disconnect, fix the Peer ID, reconnect, verify.
-- **Web build fails** — expected; run a desktop target.
-
-## Security assumptions & limitations
-
-- Threat model: malicious/curious relay, passive network observer, active tampering.
-  See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
-- Not covered: metadata privacy, DoS by the relay, stolen unlocked device, first-use
-  key substitution by a malicious relay (mitigated by out-of-band fingerprint verify),
-  lack of double-ratchet / post-compromise security, no audit.
-- The demo private keys that were previously committed must be treated as compromised
-  (removed from the tree; history not rewritten). See docs/IMPLEMENTATION_CHANGES.md.
+Automated tests are distinguished from manually verified GUI interaction in
+`docs/SECURITY_TESTS.md`.
 
 ## Project structure
 
 ```
 lib/
-  crypto/ys_crypto.dart        # Ed25519, X25519, HKDF, AES-GCM, replay
-  relay/relay_controller.dart  # sockets, login, approval, handshake, events
-  main.dart                    # 5-area UI: Chat/Explorer/Inspector/Lab/Learn
+  crypto/ys_crypto.dart        # Ed25519, X25519, HKDF, AES-GCM, replay, session id
+  crypto/lab.dart              # isolated Security Lab experiments (real crypto)
+  relay/relay_controller.dart  # sockets, login, approval, session lifecycle, events
+  main.dart                    # three-section UI
 relay_go/
   crypto/                      # Go reference crypto + tests
-  cmd/server/                  # relay (getkey/setattack support)
+  cmd/server/                  # relay (login challenge, key directory, forwarding)
   cmd/client/                  # Go CLI reference client
-test/                          # widget + self-contained integration tests
+test/                          # widget, lab and relay integration tests
 docs/                          # architecture, protocol, threat model, guides
+scripts/                       # relay / alice / bob launchers
 ```
 
-## References
+## Security limitations
 
-- RFC 7748 (X25519), RFC 8032 (Ed25519), RFC 5869 (HKDF), NIST SP 800-38D (GCM).
-- Go `crypto/ecdh`, `crypto/ed25519`, `crypto/aes`, `crypto/cipher`.
-- Dart `package:cryptography`.
+- Threat model: malicious/curious relay, passive observer, active tampering.
+  See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+- Not covered: metadata privacy, denial of service, a relay that drops the
+  termination notice, stolen unlocked device, post-compromise security, group
+  messaging, third-party audit.
+- First-contact keys are trust-on-first-use; verify fingerprints out of band.
+- Educational prototype — do not use for real secrets.

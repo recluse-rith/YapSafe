@@ -1,51 +1,118 @@
 # Security Test Results
 
-All commands were run from this repository. Results reflect actual runs.
+All commands were run from this repository on macOS. Results below reflect the
+actual runs for this revision (branch `test`).
 
 ## Commands
 
 ```bash
-cd relay_go && go test ./... && go test -race ./crypto/ && go vet ./...
-cd .. && flutter analyze && flutter test
+cd /Users/rith/YapSafe
+flutter analyze
+flutter test
+flutter build macos --debug
+
+cd relay_go
+go vet ./...
+go test ./...
+go test -race ./...
 ```
 
-## Latest results
+## Results
 
 | Suite | Command | Result |
 |---|---|---|
-| Go unit (handshake/tamper/replay/impersonation/MITM) | `go test ./...` | PASS |
-| Go race detector | `go test -race ./crypto/` | PASS |
-| Go vet | `go vet ./...` | clean |
-| Flutter analyzer | `flutter analyze` | 0 errors |
-| Flutter widget | `flutter test` | PASS |
-| End-to-end integration | `flutter test test/integration_test.dart` | 3/3 PASS |
+| Flutter analyzer | `flutter analyze` | **No issues found** |
+| Flutter tests | `flutter test` | **25/25 passed** |
+| macOS debug build | `flutter build macos --debug` | **Built** |
+| Go vet | `go vet ./...` | **clean** |
+| Go unit tests | `go test ./...` | **14/14 passed** (`yapsafe/crypto`) |
+| Go race detector | `go test -race ./...` | **passed** |
+| App launch smoke test | built `.app` started against a real relay | **stayed running**, no crash |
 
-## End-to-end integration cases (`test/integration_test.dart`)
+## Flutter test breakdown (25)
 
-The test builds and starts the Go relay itself (no external server needed).
+### `test/integration_test.dart` — 10 (real Go relay, no mocks)
 
-1. **verify → approve → handshake → bidirectional chat**
-   - Both clients verify fingerprints, responder accepts the signed request,
-     X25519 handshake completes, and messages flow both directions.
-   - Asserts no session exists before approval (`secure == false`).
-2. **rejected approval never establishes a session**
-   - Responder rejects; after delivery, neither side is secure.
-3. **tampered / replayed messages are rejected**
-   - Relay in `tamper` → responder `authFailures > 0`.
-   - Relay in `replay` → responder `replayRejected > 0`.
+The test builds and starts the Go relay itself. Each test creates fresh
+identities and uses relay-only connections (no peer preselection).
 
-## Go crypto tests (existing)
+1. **relay-only connection** — both clients connect; no session, no session id,
+   `sendText` is a no-op, no messages are produced.
+2. **automatic request + approval + bidirectional chat** — Alice requests Bob by
+   ID; Bob automatically receives the popup without selecting a peer; after
+   approval the X25519 handshake completes and messages flow both ways. Both
+   endpoints derive the **same session id**.
+3. **rejection** — Bob rejects; no session is established on either side and both
+   remain connected to the relay.
+4. **Alice-initiated termination** — Bob receives and validates the authenticated
+   notice, both sessions are invalidated, and packets/messages from the terminated
+   session are rejected.
+5. **Bob-initiated termination** — Alice's messaging is disabled after Bob ends the
+   session; both remain connected.
+6. **reconnection** — a new approval produces fresh ephemeral keys and a
+   **different session id**; messages flow in the new session.
+7. **stale termination notice** — a captured, correctly signed notice for session 1
+   is replayed during session 2 and is ignored (a `STALE_TERMINATION_IGNORED` event
+   is recorded); a correctly signed notice for session 2 still terminates it.
+8. **public-key substitution** — a relay-supplied key that differs from the pinned
+   contact key does not overwrite it; the identity-change state is raised, a new
+   request is blocked until explicit verification, and only explicit verification
+   replaces the key. A live authenticated session is not broken by the directory
+   change.
+9. **packets from a terminated session** — an exact encrypted packet captured
+   before termination is re-delivered after the session ends and is rejected
+   (nothing decrypts, no chat message is added).
+10. **repeated legitimate plaintext** — two `"Hello"` messages are accepted
+    (different packets/sequence numbers); no replay rejection is recorded.
 
-Cover handshake success, signature tampering, replay, wrong keys, impersonation
-and MITM against the reference implementation.
+### `test/lab_test.dart` — 4 (real crypto, isolated)
 
-## Interoperability
+- Tampering: authentic packet decrypts, bit-flipped packet is rejected by GCM.
+- Replay: repeated plaintext accepted, duplicated encrypted packet rejected.
+- Identity substitution: substituted ephemeral key and substituted identity key
+  both rejected.
+- Lab isolation: running all experiments leaves a separate controller's session,
+  messages and events untouched.
 
-Dart ↔ Go was demonstrated manually (Dart "alice" talking to Go "bob" through the
-relay: handshake completed and Go decrypted a Dart-sent message). The wire format
-is shared; see docs/INTEROPERABILITY.md.
+### `test/ui_test.dart` — 5
 
-## Not (yet) automated here
+- Sidebar contains exactly `Secure Chat`, `Security Lab`, `Settings`; the removed
+  standalone screens do not exist.
+- Messaging composer is absent before an authenticated session.
+- Handshake visualization reveals real events progressively; Skip reveals the rest.
+- After the session, the composer exists and clicking a bubble opens the inline
+  inspector (AAD, pipeline, perspectives) which closes without leaving chat.
+- Security Lab exposes three self-contained experiments and the Wireshark section;
+  running the replay experiment displays `ATTACK REJECTED` with the real result.
 
-- Windows/Linux desktop builds (no toolchain in this environment) — marked unverified.
-- Live Flutter↔Go CLI automated matrix (manual interop only in this environment).
+### `test/responsive_test.dart` — 5
+
+The full three-section UI is pumped at **800×600, 1024×768, 1280×800, 1440×900
+and 1920×1080**; every section is opened and the test fails on any layout
+exception or RenderFlex overflow.
+
+### `test/widget_test.dart` — 1
+
+The app boots and renders a `MaterialApp` past the splash.
+
+## Go tests (14)
+
+Cover handshake both ways, ciphertext hiding plaintext, tampered ciphertext/header,
+replay, wrong key, reflection, impersonation, unknown peer, swapped ephemeral key
+(MITM), reply from an old session, identity/contact persistence, RFC 5869 HKDF
+vectors and relay login proof.
+
+## Manual verification performed
+
+- Built the macOS debug app and launched it against a real Go relay; the process
+  stayed running with no startup errors (GUI interaction itself was not scripted).
+- The real Alice↔Bob flow (relay-only connect → request → automatic popup →
+  approval → progressive handshake → bidirectional messages → termination) is
+  covered end-to-end by the integration suite using actual sockets, not mocks.
+
+## Not automated here
+
+- Windows/Linux desktop builds (no toolchain in this environment).
+- Scripted GUI clicking across two real windows. The protocol path they exercise is
+  covered by the integration tests above; the rendered UI is covered by the widget
+  and responsive tests.

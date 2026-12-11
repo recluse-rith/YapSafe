@@ -25,6 +25,7 @@ class MessageInspector {
     required this.ciphertextB64,
     required this.peerFingerprint,
   });
+
 }
 
 enum MsgKind { mine, theirs, system, error }
@@ -34,23 +35,15 @@ class ChatMessage {
   final String text;
   final DateTime time;
   final MessageInspector? inspector;
-  ChatMessage(this.kind, this.text, {MessageInspector? inspector})
-      : time = DateTime.now(),
-        inspector = inspector;
-}
-
-class HandshakeStep {
-  final String title;
-  final String detail;
-  final DateTime time;
-  HandshakeStep(this.title, this.detail) : time = DateTime.now();
+  ChatMessage(this.kind, this.text, {this.inspector})
+      : time = DateTime.now();
 }
 
 /// A real, structured event emitted by the protocol engine. Consumed by the
-/// Connection Explorer and Security Dashboard. Never contains secrets.
+/// Secure Chat handshake feed. Never contains secrets.
 class CryptoEvent {
   final String type; // e.g. SESSION_ESTABLISHED
-  final String phase; // Network / Approval / Handshake / Messaging
+  final String phase; // Network / Approval / Handshake / Messaging / Session
   final String summary;
   final Map<String, dynamic> data; // public, non-secret metadata only
   final String? explain; // educational one-liner
@@ -63,6 +56,7 @@ class CryptoEvent {
 
 const labelConnReq = 'YapSafe-v1|connreq';
 const labelConnAccept = 'YapSafe-v1|connaccept';
+const labelSessionEnd = 'YapSafe-v1|sessionend';
 
 List<int> randomBytes(int n) {
   final r = Random.secure();
@@ -76,6 +70,14 @@ List<int> hexToBytes(String s) => [
       for (var i = 0; i < s.length; i += 2)
         int.parse(s.substring(i, i + 2), radix: 16)
     ];
+
+bool _sameBytes(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 /// An inbound, authenticated connection request awaiting the user's decision.
 class IncomingRequest {
@@ -151,6 +153,11 @@ Future<void> saveVerified(String id, Set<String> peers) async {
   await f.writeAsString(jsonEncode(peers.toList()));
 }
 
+/// Connection, approval and session state for one local identity.
+///
+/// Relay connectivity is deliberately independent from peer sessions: you can
+/// be connected to the relay, receive incoming requests automatically and only
+/// then establish an encrypted session.
 class RelayController extends ChangeNotifier {
   Identity? identity;
   Map<String, List<int>> contacts = {};
@@ -165,7 +172,6 @@ class RelayController extends ChangeNotifier {
   bool loggedIn = false;
   bool secure = false;
   bool peerOnline = false;
-  String attackMode = '';
   String? status;
 
   YSession? _session;
@@ -173,18 +179,26 @@ class RelayController extends ChangeNotifier {
   Initiator? _pending;
   bool get initiator => myId.compareTo(peerId) < 0;
 
-  /// If there is exactly one other identity on this device, suggest it as peer.
+  /// A new value for every authenticated session, so the UI can reset its
+  /// progressive handshake playback without replaying old sessions.
+  int sessionGeneration = 0;
+
+  /// Set when a session ends (either side) and cleared by a new request.
+  bool sessionEnded = false;
+  String? sessionEndNotice;
+  String? get sessionId => _session?.id;
+
+  /// If there is exactly one other stored identity, suggest it as peer.
   String get suggestedPeer {
     final others = storedIdentities.keys.where((k) => k != myId).toList();
     return others.length == 1 ? others.first : '';
   }
 
   final List<ChatMessage> messages = [];
-  final List<HandshakeStep> steps = [];
-  final List<String> wireLog = []; // raw envelopes, both directions
+  final List<CryptoEvent> events = [];
   String? handshakeVerifiedFingerprint;
 
-  // TOFU key exchange + "require verify before chatting"
+  // TOFU key exchange + "require verify before chatting" (initiator only).
   final Set<String> verifiedPeers = {};
   bool needsVerification = false;
   bool fetchingKey = false;
@@ -195,9 +209,18 @@ class RelayController extends ChangeNotifier {
   IncomingRequest? incomingRequest; // responder must Accept/Reject
   String? _pendingRequestId; // our outgoing request id (hex)
   final Set<String> _seenRequestIds = {};
+  // Incoming requests received before we had the requester's key.
+  final Map<String, Map<String, dynamic>> _pendingIncoming = {};
+  // Session ids that already ended, so old termination notices are ignored.
+  final Set<String> _terminatedSessionIds = {};
 
-  // Structured, real crypto/protocol events + real counters for the dashboard.
-  final List<CryptoEvent> events = [];
+  // A relay-supplied key that differs from the pinned contact key. It is NOT
+  // applied until the user explicitly verifies the new fingerprint.
+  final Map<String, List<int>> pendingKeyReplacement = {};
+  String? identityChangePeer;
+  String? identityChangeOldFingerprint;
+  String? identityChangeNewFingerprint;
+
   int messagesEncrypted = 0;
   int messagesDecrypted = 0;
   int replayRejected = 0;
@@ -227,9 +250,6 @@ class RelayController extends ChangeNotifier {
     await saveIdentityToStore(ident);
     storedIdentities = await loadIdentities();
     await selectIdentity(sid);
-    steps.add(HandshakeStep('Identity created',
-        'Ed25519 identity key generated for "$myId". Fingerprint ${identity!.fingerprint}'));
-    notifyListeners();
   }
 
   Future<void> selectIdentity(String id) async {
@@ -242,17 +262,16 @@ class RelayController extends ChangeNotifier {
       ..clear()
       ..addAll(await loadVerified(id));
     messages.clear();
-    steps.clear();
-    wireLog.clear();
     events.clear();
     secure = false;
     connected = false;
     needsVerification = false;
     fetchingKey = false;
-    _resetApproval();
+    _resetSessionState();
     _emit('IDENTITY_LOADED', 'Identity', 'Loaded Ed25519 identity "$myId"',
         data: {'fingerprint': identity!.fingerprint},
-        explain: 'Your long-term Ed25519 key proves who you are; the private key never leaves the device.');
+        explain:
+            'Your long-term Ed25519 key proves who you are; the private key never leaves the device.');
     notifyListeners();
   }
 
@@ -262,6 +281,17 @@ class RelayController extends ChangeNotifier {
     incomingRequest = null;
     _pendingRequestId = null;
     _seenRequestIds.clear();
+    _pendingIncoming.clear();
+  }
+
+  void _resetSessionState() {
+    _session = null;
+    _next = null;
+    _pending = null;
+    secure = false;
+    sessionStartedAt = null;
+    _resetApproval();
+    _terminatedSessionIds.clear();
   }
 
   void signOut() {
@@ -275,7 +305,9 @@ class RelayController extends ChangeNotifier {
 
   Future<void> addContact(String peer, String pubB64) async {
     final pub = unb64(pubB64.trim());
-    if (pub.length != 32) throw Exception('not a valid public key (need base64 of 32 bytes)');
+    if (pub.length != 32) {
+      throw Exception('not a valid public key (need base64 of 32 bytes)');
+    }
     contacts[peer.trim()] = pub;
     await saveContacts(myId, contacts);
     notifyListeners();
@@ -285,40 +317,44 @@ class RelayController extends ChangeNotifier {
     if (_socket == null) return;
     final line = jsonEncode(env);
     _socket!.add(utf8.encode('$line\n'));
-    wireLog.add('→ ${_short(line)}');
     notifyListeners();
   }
 
-  String _short(String s) => s.length > 240 ? '${s.substring(0, 240)}…' : s;
-
-  Future<void> connect({required String server, required String peer}) async {
+  /// Connects to the relay. Relay connectivity is independent of any peer
+  /// session: start a conversation later with [requestSession], and incoming
+  /// requests arrive automatically while connected.
+  Future<void> connect({required String server, String? peer}) async {
     if (identity == null) throw Exception('create an identity first');
     await disconnect();
-    peerId = peer.trim();
+    peerId = (peer ?? '').trim();
     serverAddr = server.trim();
-    if (peerId.isEmpty) throw Exception('enter a peer ID');
-    if (peerId == myId) {
+    if (peerId == myId && peerId.isNotEmpty) {
       throw Exception('Peer ID must be different from your own ID ("$myId")');
     }
     messages.clear();
-    steps.clear();
-    wireLog.clear();
+    events.clear();
     handshakeVerifiedFingerprint = null;
     needsVerification = false;
     fetchingKey = false;
-    _resetApproval();
+    identityChangePeer = null;
+    pendingKeyReplacement.clear();
+    _resetSessionState();
+    sessionEnded = false;
+    sessionEndNotice = null;
 
     final parts = serverAddr.split(':');
     final host = parts[0].isEmpty ? 'localhost' : parts[0];
     final port = parts.length > 1 ? int.parse(parts[1]) : 7001;
 
-    final sock = await Socket.connect(host, port, timeout: const Duration(seconds: 8));
+    final sock = await Socket.connect(host, port,
+        timeout: const Duration(seconds: 8));
     _socket = sock;
     connected = true;
     status = 'connected to $serverAddr';
     _emit('RELAY_CONNECTED', 'Network', 'TCP connection to relay $serverAddr',
         data: {'host': host, 'port': port},
-        explain: 'Both clients reach a relay over TCP. The relay only forwards bytes; it is untrusted.');
+        explain:
+            'Both clients reach a relay over TCP. The relay only forwards bytes; it is untrusted.');
     notifyListeners();
     _sub = sock
         .cast<List<int>>()
@@ -334,28 +370,47 @@ class RelayController extends ChangeNotifier {
       await _socket?.close();
     } catch (_) {}
     _socket = null;
+    final wasSecure = secure;
     connected = false;
     loggedIn = false;
-    secure = false;
     _session = null;
     _next = null;
-    if (secure) {
-      _emit('SESSION_TERMINATED', 'Session', 'Session ended; keys discarded.',
-          explain: 'On disconnect the session keys are dropped. Reconnecting needs fresh keys and a new approval.');
-      sessionStartedAt = null;
-    }
+    secure = false;
+    sessionStartedAt = null;
     _pending = null;
     needsVerification = false;
     fetchingKey = false;
     _resetApproval();
+    if (wasSecure) {
+      sessionEnded = true;
+      sessionEndNotice = 'Disconnected from the relay; session keys discarded.';
+      _emit('SESSION_TERMINATED', 'Session', 'Session ended; keys discarded.',
+          explain:
+              'On disconnect the session keys are dropped. Reconnecting needs fresh keys and a new approval.');
+    }
     notifyListeners();
   }
 
   void _onDisconnect() {
     if (!connected) return;
+    final wasSecure = secure;
     connected = false;
     loggedIn = false;
+    _session = null;
+    _next = null;
     secure = false;
+    sessionStartedAt = null;
+    _resetApproval();
+    if (wasSecure) {
+      sessionEnded = true;
+      sessionEndNotice =
+          'Relay connection lost — the secure session was terminated.';
+      _emit('SESSION_TERMINATED', 'Session',
+          'Relay connection lost — session terminated.', ok: false,
+          explain:
+              'The secure session is invalid without the live relay link.');
+      _system('relay connection lost — session ended');
+    }
     status = 'disconnected from relay';
     notifyListeners();
   }
@@ -366,86 +421,101 @@ class RelayController extends ChangeNotifier {
   }
 
   Future<void> _handle(String line) async {
+    if (!connected) return; // stale callbacks after disconnect are ignored
     if (line.trim().isEmpty) return;
-    wireLog.add('← ${_short(line)}');
     Map<String, dynamic> e;
     try {
-      e = jsonDecode(line) as Map<String, dynamic>;
+      final decoded = jsonDecode(line);
+      if (decoded is! Map<String, dynamic>) return;
+      e = decoded;
     } catch (_) {
-      return;
+      return; // malformed protocol line: ignore
     }
-    final type = e['type'] as String? ?? '';
-    final from = e['from'] as String? ?? '';
-    final text = e['text'] as String? ?? '';
+    final type = e['type'] is String ? e['type'] as String : '';
+    final from = e['from'] is String ? e['from'] as String : '';
+    final text = e['text'] is String ? e['text'] as String : '';
     final body = e['body'];
+    if (type.isEmpty) return;
 
+    try {
+      await _dispatch(type, from, text, body);
+    } catch (_) {
+      // A malformed or unexpected message must never break the read pipeline.
+      _emit('MALFORMED_MESSAGE', 'Protocol',
+          'Ignored a malformed "$type" message', ok: false,
+          explain:
+              'Invalid protocol input is dropped without affecting the live session.');
+      status = 'ignored a malformed protocol message';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _dispatch(
+      String type, String from, String text, dynamic body) async {
     switch (type) {
       case 'challenge':
-        final challenge = unb64(body as String);
+        if (body is! String) return;
+        final challenge = unb64(body);
         final proof = await identity!.signLogin(challenge);
         _send({'type': 'login', 'from': myId, 'body': proof});
         loggedIn = true;
         status = 'logged in as $myId';
-        steps.add(HandshakeStep('Relay login',
-            'Signed the relay challenge with the Ed25519 identity key (proof of key ownership).'));
         _emit('RELAY_LOGGED_IN', 'Network', 'Authenticated to relay as "$myId"',
-            explain: 'The relay checks a signature over its random challenge, so a name cannot be hijacked while the real owner is registered.');
+            explain:
+                'The relay checks a signature over its random challenge, so a name cannot be hijacked while the real owner is registered.');
         notifyListeners();
-        await _ensurePeerKey();
+        // If the user pre-selected a peer, prepare that session; otherwise just
+        // stay connected and wait for incoming requests (automatic delivery).
+        if (peerId.isNotEmpty) await _ensurePeerKey();
         break;
       case 'key':
-        if (from == peerId && body is String) {
-          contacts[peerId] = unb64(body);
-          await saveContacts(myId, contacts);
-          fetchingKey = false;
-          _system('fetched $peerId public key from the relay (trust on first use)');
-          _emit('PEER_KEY_FETCHED', 'Identity',
-              'Fetched $peerId public key from relay',
-              data: {
-                'public_key': b64(contacts[peerId]!),
-                'fingerprint': fingerprintOf(contacts[peerId]!),
-              },
-              explain: 'Keys come from the relay on first contact (TOFU). Verify the fingerprint before trusting it.');
-          await _afterKeyReady();
+        if (body is! String) return;
+        await _onKey(from, body);
+        break;
+      case 'sessionend':
+        if (body is Map<String, dynamic>) {
+          await handleSessionEnd(from, body);
         }
         break;
       case 'online':
-        if (from == peerId) {
+        if (from == peerId && from.isNotEmpty) {
           peerOnline = true;
           if (contacts[peerId] == null) {
-            // Peer just came online and we don't have their key yet — fetch it.
             await _ensurePeerKey();
           } else if (initiator &&
               verifiedPeers.contains(peerId) &&
               !needsVerification &&
               !approved &&
-              _session == null) {
+              _session == null &&
+              !awaitingApproval) {
             await _requestConnection();
           }
+          notifyListeners();
         }
         break;
       case 'connreq':
-        await _onConnReq(from, body as Map<String, dynamic>);
+        if (body is Map<String, dynamic>) await _onConnReq(from, body);
         break;
       case 'connaccept':
-        await _onConnAccept(from, body as Map<String, dynamic>);
+        if (body is Map<String, dynamic>) await _onConnAccept(from, body);
         break;
       case 'connreject':
         _pendingRequestId = null;
         awaitingApproval = false;
         requestsRejected++;
         _error('$peerId rejected your connection request: $text');
-        _emit('CONNECTION_REJECTED', 'Approval', 'Peer rejected the connection request',
+        _emit('CONNECTION_REJECTED', 'Approval',
+            'Peer rejected the connection request',
             ok: false,
-            explain: 'Without approval no keys are derived and no messages can flow.');
-        break;
-      case 'attackstatus':
-        attackMode = text;
-        _system('Relay attack mode: ${text.isEmpty ? "off" : text}');
+            explain:
+                'Without approval no keys are derived and no messages can flow.');
         break;
       case 'reject':
         if (from == peerId) {
           _error('$from rejected the handshake: $text (unverified notice)');
+          _pending = null;
+          _next = null;
+          approved = false;
         }
         break;
       case 'error':
@@ -453,20 +523,143 @@ class RelayController extends ChangeNotifier {
         notifyListeners();
         break;
       case 'hello':
-        await _onHello(HandshakeMsg.fromJson(body as Map<String, dynamic>));
+        if (body is Map<String, dynamic>) {
+          await _onHello(HandshakeMsg.fromJson(body));
+        }
         break;
       case 'reply':
-        await _onReply(HandshakeMsg.fromJson(body as Map<String, dynamic>));
+        if (body is Map<String, dynamic>) {
+          await _onReply(HandshakeMsg.fromJson(body));
+        }
         break;
       case 'msg':
-        await _onMsg(EncryptedMsg.fromJson(body as Map<String, dynamic>));
+        if (body is Map<String, dynamic>) {
+          await _onMsg(EncryptedMsg.fromJson(body));
+        }
+        break;
+      case 'attackstatus':
+        // The lab is local and self-contained; ignore relay-wide attack modes.
         break;
     }
     notifyListeners();
   }
 
+  // ---- Identity pinning ---------------------------------------------------
+  /// Handles a relay-provided public key **without ever silently overwriting a
+  /// pinned identity**. A changed key is held back until the user explicitly
+  /// verifies the new fingerprint.
+  Future<void> _onKey(String from, String keyB64) async {
+    if (from.isEmpty || from == myId) return;
+    List<int> key;
+    try {
+      key = unb64(keyB64);
+    } catch (_) {
+      return;
+    }
+    if (key.length != 32) return;
+    fetchingKey = false;
+
+    final pinned = contacts[from];
+    if (pinned != null && !_sameBytes(pinned, key)) {
+      pendingKeyReplacement[from] = key;
+      identityChangePeer = from;
+      identityChangeOldFingerprint = fingerprintOf(pinned);
+      identityChangeNewFingerprint = fingerprintOf(key);
+      // Abort anything half-started with that identity; a running session keeps
+      // its authenticated keys (the directory cannot retroactively break it).
+      if (!secure) {
+        needsVerification = false;
+        approved = false;
+        awaitingApproval = false;
+        _pendingRequestId = null;
+        _pending = null;
+        _next = null;
+      }
+      if (_pendingIncoming.remove(from) != null) {
+        _send({
+          'type': 'connreject',
+          'to': from,
+          'text': 'identity verification required'
+        });
+      }
+      _emit('IDENTITY_CHANGE_DETECTED', 'Identity',
+          'Relay supplied a DIFFERENT key for $from', ok: false,
+          data: {
+            'pinned_fingerprint': identityChangeOldFingerprint,
+            'presented_fingerprint': identityChangeNewFingerprint,
+          },
+          explain:
+              'A pinned public key never changes silently. Verify the new fingerprint out of band before trusting it.');
+      status = 'identity changed for $from — verification required';
+      notifyListeners();
+      return;
+    }
+
+    final isNew = pinned == null;
+    contacts[from] = key;
+    await saveContacts(myId, contacts);
+    if (isNew) {
+      _system('fetched $from public key from the relay (trust on first use)');
+    }
+    _emit('PEER_KEY_FETCHED', 'Identity', 'Fetched $from public key from relay',
+        data: {
+          'public_key': b64(key),
+          'fingerprint': fingerprintOf(key),
+        },
+        explain:
+            'Keys come from the relay on first contact (TOFU). Verify the fingerprint before trusting it.');
+    final pending = _pendingIncoming.remove(from);
+    if (pending != null) {
+      await _onConnReq(from, pending);
+    } else if (from == peerId) {
+      await _afterKeyReady();
+    }
+  }
+
+  /// Handles a directory key update from the relay (also used by tests).
+  Future<void> handleKeyMessage(String from, String keyB64) =>
+      _onKey(from, keyB64);
+
+  /// Explicit user decision to trust a *replacement* key after comparing the
+  /// new fingerprint out of band.
+  Future<void> trustReplacementKey() async {
+    final peer = identityChangePeer;
+    if (peer == null) return;
+    final key = pendingKeyReplacement.remove(peer);
+    if (key == null) return;
+    contacts[peer] = key;
+    verifiedPeers.add(peer);
+    identityChangePeer = null;
+    identityChangeOldFingerprint = null;
+    identityChangeNewFingerprint = null;
+    await saveContacts(myId, contacts);
+    await saveVerified(myId, verifiedPeers);
+    _emit('PEER_IDENTITY_VERIFIED', 'Identity',
+        'Explicitly trusted the new key for $peer',
+        data: {'fingerprint': fingerprintOf(key)},
+        explain:
+            'Only an explicit fingerprint verification may replace a pinned identity key.');
+    notifyListeners();
+  }
+
+  /// Reject a changed identity and discard the replacement key.
+  void rejectIdentityChange() {
+    final peer = identityChangePeer;
+    if (peer == null) return;
+    pendingKeyReplacement.remove(peer);
+    identityChangePeer = null;
+    identityChangeOldFingerprint = null;
+    identityChangeNewFingerprint = null;
+    _send({'type': 'connreject', 'to': peer, 'text': 'identity key changed'});
+    _emit('IDENTITY_CHANGE_REJECTED', 'Identity',
+        'Rejected the changed key for $peer', ok: false);
+    _system('rejected the changed key for $peer — keeping the pinned identity');
+    notifyListeners();
+  }
+
   // Ask the relay for the peer's public key if we don't already store one.
   Future<void> _ensurePeerKey() async {
+    if (peerId.isEmpty) return;
     if (contacts[peerId] != null) {
       await _afterKeyReady();
       return;
@@ -478,17 +671,148 @@ class RelayController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Begin a session with [peer] while already connected to the relay.
+  Future<void> requestSession(String peer) async {
+    if (!connected) throw Exception('connect to the relay first');
+    final p = peer.trim();
+    if (p.isEmpty) throw Exception('choose a peer');
+    if (p == myId) throw Exception('cannot request a session with yourself');
+    if (secure) throw Exception('a secure session is already active');
+    if (identityChangePeer == p) {
+      throw Exception(
+          'the identity key for $p changed — verify the new fingerprint first');
+    }
+    if (p != peerId) messages.clear();
+    peerId = p;
+    _session = null;
+    _next = null;
+    _pending = null;
+    secure = false;
+    approved = false;
+    awaitingApproval = false;
+    needsVerification = false;
+    handshakeVerifiedFingerprint = null;
+    sessionEnded = false;
+    sessionEndNotice = null;
+    _pendingRequestId = null;
+    _pendingIncoming.remove(p);
+    if (contacts[peerId] == null) {
+      fetchingKey = true;
+      status = 'fetching $peerId public key from relay…';
+      _send({'type': 'getkey', 'text': peerId});
+    } else {
+      await _afterKeyReady();
+    }
+    notifyListeners();
+  }
+
+  /// Ends the active session locally and notifies the peer with an
+  /// authenticated, session-bound termination message.
+  Future<void> endSession() async {
+    final s = _session;
+    if (s == null) return;
+    final sid = s.id;
+    _terminatedSessionIds.add(sid);
+    final sig = await identity!.sign(_terminationBytes(sid, myId, peerId));
+    _send({
+      'type': 'sessionend',
+      'to': peerId,
+      'body': {'session_id': sid, 'signature': b64(sig)}
+    });
+    _teardownSession(byPeer: false, reason: 'You ended the session.');
+  }
+
+  /// Unambiguous, domain-separated byte string for a termination notice.
+  static List<int> _terminationBytes(
+      String sidHex, String from, String to) {
+    if (sidHex.length != 32) throw ArgumentError('bad session id');
+    return concat([
+      lpStr(labelSessionEnd),
+      lp(hexToBytes(sidHex)),
+      lpStr(from),
+      lpStr(to),
+    ]);
+  }
+
+  /// Validates a termination notice. Public so tests can replay stale notices.
+  Future<void> handleSessionEnd(
+      String from, Map<String, dynamic> body) async {
+    final s = _session;
+    final sid = body['session_id'];
+    final sigB64 = body['signature'];
+    if (sid is! String || sid.length != 32 || sigB64 is! String) return;
+    // Only a live session with that exact peer can be terminated.
+    if (s == null || from != peerId) return;
+    if (sid != s.id) {
+      // Termination for a different (old or future) session must not kill the
+      // current one.
+      _emit('STALE_TERMINATION_IGNORED', 'Session',
+          'Ignored a termination notice for a different session', ok: false,
+          explain:
+              'Termination messages are bound to the session id, so an old one cannot end a newer session.');
+      return;
+    }
+    if (_terminatedSessionIds.contains(sid)) return; // duplicate
+    final key = contacts[from];
+    if (key == null) return;
+    List<int> sig;
+    try {
+      sig = unb64(sigB64);
+    } catch (_) {
+      return;
+    }
+    final ok =
+        await verifyEd25519(key, _terminationBytes(sid, from, myId), sig);
+    if (!ok) {
+      authFailures++;
+      _emit('AUTHENTICATION_FAILED', 'Session',
+          'Ignored unauthenticated session-end from $from', ok: false);
+      return;
+    }
+    _terminatedSessionIds.add(sid);
+    _teardownSession(byPeer: true, reason: '$from ended the session.');
+  }
+
+  void _teardownSession({required bool byPeer, required String reason}) {
+    if (_session == null) return;
+    _session = null;
+    _next = null;
+    _pending = null;
+    incomingRequest = null;
+    secure = false;
+    approved = false;
+    awaitingApproval = false;
+    needsVerification = false;
+    _pendingRequestId = null;
+    sessionStartedAt = null;
+    sessionEnded = true;
+    sessionEndNotice = reason;
+    _emit('SESSION_TERMINATED', 'Session', reason, ok: !byPeer,
+        explain:
+            'Session keys are discarded. A new session needs fresh approval, new ephemeral keys and a new session id.');
+    _system(reason);
+    notifyListeners();
+  }
+
   // Decide whether we must verify the peer key before starting the handshake.
   Future<void> _afterKeyReady() async {
     fetchingKey = false;
-    if (!verifiedPeers.contains(peerId)) {
+    if (identityChangePeer == peerId) {
+      needsVerification = false;
+      status = 'verify the changed key for $peerId';
+      notifyListeners();
+      return;
+    }
+    // Only the initiator needs the TOFU gate here; the responder sees the
+    // fingerprint (and trust status) in the incoming-request popup.
+    if (initiator && !verifiedPeers.contains(peerId)) {
       needsVerification = true;
       status = 'verify $peerId fingerprint before chatting';
       notifyListeners();
       return;
     }
     needsVerification = false;
-    if (!approved) {
+    if (!approved && !secure) {
       if (initiator) {
         await _requestConnection();
       } else {
@@ -504,20 +828,30 @@ class RelayController extends ChangeNotifier {
   bool get peerVerified => verifiedPeers.contains(peerId);
 
   Future<void> verifyPeer() async {
+    if (identityChangePeer == peerId) {
+      await trustReplacementKey();
+      return;
+    }
     verifiedPeers.add(peerId);
     await saveVerified(myId, verifiedPeers);
     needsVerification = false;
     _system('you verified $peerId fingerprint — trusting this key');
     _emit('PEER_IDENTITY_VERIFIED', 'Identity', 'Verified $peerId fingerprint',
         data: {'fingerprint': peerFingerprint ?? ''},
-        explain: 'Pinning the fingerprint binds the name to a specific key, defeating relay key-substitution.');
+        explain:
+            'Pinning the fingerprint binds the name to a specific key, defeating relay key-substitution.');
     await _afterKeyReady();
     notifyListeners();
   }
 
   Future<void> rejectPeer() async {
-    needsVerification = false;
-    await disconnect();
+    if (needsVerification) {
+      needsVerification = false;
+      _system('rejected $peerId key — not trusted');
+    } else if (incomingRequest != null) {
+      rejectRequest();
+    }
+    notifyListeners();
   }
 
   // ---- Authenticated connection approval ----------------------------------
@@ -526,16 +860,18 @@ class RelayController extends ChangeNotifier {
     final ridHex = hex(rid);
     final now = DateTime.now().millisecondsSinceEpoch;
     final msg = concat([
-      utf8.encode(labelConnReq),
-      rid,
-      utf8.encode(myId),
-      utf8.encode(peerId),
+      lpStr(labelConnReq),
+      lp(rid),
+      lpStr(myId),
+      lpStr(peerId),
       tsBe8(now),
     ]);
     final sig = await identity!.sign(msg);
     _pendingRequestId = ridHex;
     awaitingApproval = true;
     approved = false;
+    sessionEnded = false;
+    sessionEndNotice = null;
     _send({
       'type': 'connreq',
       'to': peerId,
@@ -551,19 +887,49 @@ class RelayController extends ChangeNotifier {
   }
 
   Future<void> _onConnReq(String from, Map<String, dynamic> body) async {
-    if (from != peerId) return;
+    if (from.isEmpty || from == myId) return;
+    // Simultaneous requests: the alphabetically smaller id drives the session.
+    if (awaitingApproval && from == peerId) {
+      if (initiator) return; // we keep our own request on top
+      // The other side should drive: abandon our own pending request.
+      awaitingApproval = false;
+      _pendingRequestId = null;
+    }
+    // Never disturb an active session.
+    if (secure) {
+      _send({'type': 'connreject', 'to': from, 'text': 'busy: active session'});
+      return;
+    }
+    // Only one incoming request at a time.
+    if (incomingRequest != null) {
+      if (incomingRequest!.from != from) {
+        _send({'type': 'connreject', 'to': from, 'text': 'busy: pending request'});
+      }
+      return;
+    }
     final ridHex = body['request_id'];
     final ts = (body['ts'] as num?)?.toInt() ?? 0;
     final sigB64 = body['signature'];
-    final key = contacts[peerId];
-    if (ridHex is! String || sigB64 is! String || key == null) return;
+    if (ridHex is! String || sigB64 is! String || ridHex.length != 32) return;
+    final key = contacts[from];
+    if (key == null) {
+      // We don't have the requester's key yet: fetch it, then retry this request.
+      _pendingIncoming[from] = body;
+      _send({'type': 'getkey', 'text': from});
+      return;
+    }
+    if (identityChangePeer == from) {
+      // Pin mismatch: never process a request from a substituted identity.
+      _send({'type': 'connreject', 'to': from, 'text': 'identity verification required'});
+      return;
+    }
 
     final rid = hexToBytes(ridHex);
     final msg = concat([
-      utf8.encode(labelConnReq),
-      rid,
-      utf8.encode(from),
-      utf8.encode(myId),
+      lpStr(labelConnReq),
+      lp(rid),
+      lpStr(from),
+      lpStr(myId),
       tsBe8(ts),
     ]);
     final ok = await verifyEd25519(key, msg, unb64(sigB64));
@@ -590,12 +956,22 @@ class RelayController extends ChangeNotifier {
       return;
     }
     _seenRequestIds.add(ridHex);
+    peerId = from; // automatically adopt the requester as current peer
+    approved = false;
+    await _emitAndShowRequest(
+        from, ridHex, ok, fingerprintOf(key));
+  }
+
+  Future<void> _emitAndShowRequest(
+      String from, String ridHex, bool ok, String fp) async {
+    sessionEnded = false;
+    sessionEndNotice = null;
     incomingRequest = IncomingRequest(
       from: from,
       requestId: ridHex,
       signatureValid: ok,
       peerVerified: verifiedPeers.contains(from),
-      fingerprint: fingerprintOf(key),
+      fingerprint: fp,
     );
     _emit('CONNECTION_REQUEST_RECEIVED', 'Approval',
         '$from requests a secure session',
@@ -606,6 +982,7 @@ class RelayController extends ChangeNotifier {
         },
         explain:
             'A saved contact still requires explicit approval for every new session.');
+    status = 'incoming session request from $from';
     notifyListeners();
   }
 
@@ -613,12 +990,14 @@ class RelayController extends ChangeNotifier {
     final req = incomingRequest;
     incomingRequest = null;
     if (req == null) return;
+    peerId = req.from; // ensure handshake targets the requester
+    needsVerification = false;
     final rid = hexToBytes(req.requestId);
     final msg = concat([
-      utf8.encode(labelConnAccept),
-      rid,
-      utf8.encode(myId),
-      utf8.encode(req.from),
+      lpStr(labelConnAccept),
+      lp(rid),
+      lpStr(myId),
+      lpStr(req.from),
     ]);
     final sig = await identity!.sign(msg);
     _send({
@@ -627,12 +1006,13 @@ class RelayController extends ChangeNotifier {
       'body': {'request_id': req.requestId, 'signature': b64(sig)}
     });
     approved = true;
+    handshakeVerifiedFingerprint = fingerprintOf(contacts[req.from]!);
     _emit('CONNECTION_APPROVED', 'Approval',
         'You approved the connection with ${req.from}',
         ok: true,
         data: {'request_id': req.requestId, 'signature': b64(sig)},
         explain:
-            'Your signed approval is bound to this request id, so the relay cannot forge or replay it.');
+            'Approval is bound to this request id. It is NOT identity verification — PIN the fingerprint separately.');
     status = 'approved — waiting for $peerId to start the handshake';
     notifyListeners();
   }
@@ -662,10 +1042,10 @@ class RelayController extends ChangeNotifier {
       return;
     }
     final msg = concat([
-      utf8.encode(labelConnAccept),
-      hexToBytes(ridHex),
-      utf8.encode(from),
-      utf8.encode(myId),
+      lpStr(labelConnAccept),
+      lp(hexToBytes(ridHex)),
+      lpStr(from),
+      lpStr(myId),
     ]);
     final ok = await verifyEd25519(key, msg, unb64(sigB64));
     if (!ok) {
@@ -700,8 +1080,6 @@ class RelayController extends ChangeNotifier {
         data: {'eph_pub': b64(hello.ephPub)},
         explain:
             'Fresh ephemeral keys give forward secrecy: they are discarded after the session.');
-    steps.add(HandshakeStep('X25519 key exchange (init)',
-        'Generated an ephemeral X25519 key pair and signed it with the Ed25519 identity key.'));
     _emit('HANDSHAKE_SIGNED', 'Handshake',
         'Signed ephemeral key with Ed25519 identity',
         explain:
@@ -714,11 +1092,15 @@ class RelayController extends ChangeNotifier {
 
   Future<void> _onHello(HandshakeMsg hello) async {
     if (hello.from != peerId) {
-      _error('REJECTED handshake from "${hello.from}": not the person you are chatting with');
+      _error('REJECTED handshake from "${hello.from}": not the current peer');
       return;
     }
-    if (contacts[peerId] == null) {
-      _error('REJECTED handshake from "${hello.from}": no trusted key yet');
+    if (secure) {
+      _send({'type': 'reject', 'to': hello.from, 'text': 'session already active'});
+      return;
+    }
+    if (contacts[peerId] == null || identityChangePeer == peerId) {
+      _error('REJECTED handshake from "${hello.from}": no trusted key');
       return;
     }
     if (!approved) {
@@ -727,10 +1109,12 @@ class RelayController extends ChangeNotifier {
       _error('REJECTED handshake from "$peerId": connection not approved');
       _emit('HANDSHAKE_REJECTED', 'Handshake',
           'Rejected handshake from $peerId: no approval', ok: false,
-          explain: 'A stored contact does not authorize a session; approval is required each time.');
+          explain:
+              'A stored contact does not authorize a session; approval is required each time.');
       return;
     }
-    _emit('HANDSHAKE_RECEIVED', 'Handshake', 'Received signed handshake from $peerId',
+    _emit('HANDSHAKE_RECEIVED', 'Handshake',
+        'Received signed handshake from $peerId',
         data: {'eph_pub': b64(hello.ephPub)},
         explain: 'The ephemeral public key is signed with the peer identity key.');
     try {
@@ -749,8 +1133,6 @@ class RelayController extends ChangeNotifier {
               'Two separate keys (A→B and B→A) prevent nonce/key reuse across directions.');
       _send({'type': 'reply', 'to': peerId, 'body': res.reply.toJson()});
       _emit('HANDSHAKE_SENT', 'Handshake', 'Sent signed handshake reply');
-      steps.add(HandshakeStep('X25519 key exchange (resp)',
-          'Verified the initiator signature against the trusted contact key, generated own X25519 pair.'));
       _system('handshake from $peerId, waiting for their confirmation');
     } catch (err) {
       authFailures++;
@@ -767,13 +1149,20 @@ class RelayController extends ChangeNotifier {
       _error('REJECTED handshake reply: no handshake in progress');
       return;
     }
+    if (reply.from != peerId || !approved) {
+      _error('REJECTED handshake reply: unexpected peer');
+      return;
+    }
     try {
       final s = await _pending!.finish(contacts, reply);
       _session = s;
       _pending = null;
       _next = null;
       secure = true;
+      sessionEnded = false;
+      sessionEndNotice = null;
       sessionStartedAt = DateTime.now();
+      sessionGeneration++;
       handshakeVerifiedFingerprint = fingerprintOf(contacts[reply.from]!);
       _emit('SIGNATURE_VERIFIED', 'Handshake',
           'Verified responder Ed25519 signature', ok: true);
@@ -781,19 +1170,13 @@ class RelayController extends ChangeNotifier {
           'Computed X25519 shared secret');
       _emit('SESSION_KEYS_DERIVED', 'Handshake',
           'Derived directional AES-256-GCM keys with HKDF-SHA256');
-      steps.add(HandshakeStep('Signature verified',
-          'Reply signature verified against trusted key. Fingerprint ${handshakeVerifiedFingerprint!}'));
-      steps.add(HandshakeStep('HKDF → session keys',
-          'Derived key A→B and key B→A (64 bytes) from X25519 shared secret. Each direction has its own AES-256-GCM key.'));
       final confirm = await s.encrypt(const []);
       _send({'type': 'msg', 'to': peerId, 'body': confirm.wire.toJson()});
       _emit('KEY_CONFIRMATION_SENT', 'Handshake',
           'Sent encrypted key-confirmation (empty message, seq 1)');
-      steps.add(HandshakeStep('Key confirmation',
-          'Sent an encrypted empty message (seq 1) proving we hold the new keys.'));
       _emit('SESSION_ESTABLISHED', 'Session',
           'Secure session established with $peerId', ok: true,
-          data: {'fingerprint': handshakeVerifiedFingerprint},
+          data: {'fingerprint': handshakeVerifiedFingerprint, 'session_id': s.id},
           explain:
               'Keys are confirmed and the session is active. Messages are now end-to-end encrypted.');
       _system('secure session established with $peerId');
@@ -808,6 +1191,10 @@ class RelayController extends ChangeNotifier {
   }
 
   Future<void> _onMsg(EncryptedMsg m) async {
+    if (m.from != peerId) {
+      _error('REJECTED message from "${m.from}": not the current peer');
+      return;
+    }
     if (_session == null && _next == null) {
       _error('REJECTED message: no secure session yet');
       return;
@@ -823,7 +1210,10 @@ class RelayController extends ChangeNotifier {
         _next = null;
         used = _session;
         secure = true;
+        sessionEnded = false;
+        sessionEndNotice = null;
         sessionStartedAt = DateTime.now();
+        sessionGeneration++;
         handshakeVerifiedFingerprint = fingerprintOf(contacts[m.from]!);
         _emit('KEY_CONFIRMATION_VERIFIED', 'Handshake',
             'Verified peer key confirmation', ok: true,
@@ -831,7 +1221,10 @@ class RelayController extends ChangeNotifier {
                 'A message that decrypts under the new keys proves the peer holds them.');
         _emit('SESSION_ESTABLISHED', 'Session',
             'Secure session established with ${m.from}', ok: true,
-            data: {'fingerprint': handshakeVerifiedFingerprint});
+            data: {
+              'fingerprint': handshakeVerifiedFingerprint,
+              'session_id': _session!.id
+            });
         _system('secure session established with ${m.from} (confirmation received)');
       } catch (_) {
         clear = null;
@@ -864,10 +1257,6 @@ class RelayController extends ChangeNotifier {
       return;
     }
     if (clear.isEmpty) {
-      secure = true;
-      if (handshakeVerifiedFingerprint == null) {
-        handshakeVerifiedFingerprint = fingerprintOf(contacts[m.from]!);
-      }
       notifyListeners();
       return;
     }
@@ -894,9 +1283,13 @@ class RelayController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Processes an encrypted packet as if it arrived from the relay. Exposed so
+  /// tests can replay/deliver packets (e.g. from a terminated session).
+  Future<void> handleEncryptedMessage(EncryptedMsg m) => _onMsg(m);
+
   Future<void> sendText(String text) async {
     final s = _session;
-    if (s == null || text.trim().isEmpty) return;
+    if (s == null || !secure || text.trim().isEmpty) return;
     final sent = await s.encrypt(utf8.encode(text));
     messagesEncrypted++;
     _emit('MESSAGE_ENCRYPTED', 'Messaging',
@@ -926,26 +1319,6 @@ class RelayController extends ChangeNotifier {
         peerFingerprint: handshakeVerifiedFingerprint ?? '',
       ),
     ));
-    notifyListeners();
-  }
-
-  void setAttack(String mode) {
-    _send({'type': 'setattack', 'text': mode});
-    status = 'requested relay attack mode: ${mode.isEmpty ? "off" : mode}';
-    notifyListeners();
-  }
-
-  void destroyKeys() {
-    _session = null;
-    _next = null;
-    secure = false;
-    approved = false;
-    sessionStartedAt = null;
-    _emit('SESSION_TERMINATED', 'Session',
-        'Session keys destroyed (forward secrecy demo)', ok: true,
-        explain:
-            'Captured ciphertext from this session can no longer be decrypted.');
-    _system('🔒 Session keys destroyed. Captured ciphertext can no longer be decrypted (forward secrecy).');
     notifyListeners();
   }
 

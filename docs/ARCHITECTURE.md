@@ -2,18 +2,22 @@
 
 ## Components
 
-- **Flutter client (`lib/`)** — UI + Dart crypto + protocol state machine.
-  - `crypto/ys_crypto.dart`: Ed25519 identity, signed X25519 handshake, HKDF-SHA256,
-    AES-256-GCM session with replay check. Byte-compatible with the Go package.
-  - `relay/relay_controller.dart`: TCP socket, relay login, TOFU key fetch,
-    fingerprint verification, **connection approval**, handshake, messaging, and a
-    structured `CryptoEvent` stream.
-  - `main.dart`: 5-area UI (Chat, Connection Explorer, Message Inspector, Security
-    Lab, Learn) driven entirely by real events/state.
-- **Go relay (`relay_go/cmd/server`)** — untrusted message router plus a key
-  directory (`getkey`) and a lab control (`setattack`). Never sees plaintext.
+- **Flutter client (`lib/`)**
+  - `crypto/ys_crypto.dart` — Ed25519 identity, signed X25519 handshake,
+    HKDF-SHA256, AES-256-GCM session with replay check, public session id.
+    Byte-compatible with the Go package.
+  - `crypto/lab.dart` — isolated Security Lab experiments using the real crypto
+    primitives (tamper, replay, identity substitution).
+  - `relay/relay_controller.dart` — TCP socket, relay login, TOFU key fetch,
+    fingerprint pinning, **connection approval**, session lifecycle, bilateral
+    termination, messaging and a structured `CryptoEvent` stream.
+  - `main.dart` — three-section UI (Secure Chat, Security Lab, Settings) driven
+    entirely by real events/state.
+- **Go relay (`relay_go/cmd/server`)** — untrusted message router, key directory
+  (`getkey`) and an optional command-line demo attack flag (`setattack`). It never
+  sees plaintext and forwards every addressed envelope, including `sessionend`.
 - **Go CLI client (`relay_go/cmd/client`)** — reference implementation of the
-  same protocol; used for interoperability.
+  same handshake/session protocol; used for interoperability.
 
 ## Trust boundaries
 
@@ -39,26 +43,46 @@ ciphertext; signatures let endpoints detect relay tampering/substitution.
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Connected: TCP + signed relay login
-  Connected --> KeyKnown: fetch/verify peer key (TOFU + fingerprint)
+  [*] --> RelayOnly: TCP + signed relay login
+  RelayOnly --> RelayOnly: receive automatic incoming request
+  RelayOnly --> KeyKnown: fetch peer key (TOFU + fingerprint)
   KeyKnown --> RequestPending: initiator sends signed connreq
   RequestPending --> Approved: recipient Accept (signed connaccept)
   RequestPending --> Rejected: recipient Reject (connreject)
   Approved --> Handshaking: X25519 hello/reply
   Handshaking --> Secure: key confirmation (empty AES-GCM msg)
-  Secure --> Connected: disconnect invalidates keys
-  Rejected --> Connected
+  Secure --> RelayOnly: either side sends authenticated sessionend
+  Secure --> RelayOnly: relay/peer disconnection
+  Rejected --> RelayOnly
 ```
+
+## UI separation
+
+`RelayController` owns the protocol state machine. The UI observes it and renders:
+
+- **Secure Chat** — relay connection, peer request, approval popup, progressive
+  handshake feed, conversation, inline inspector, End Session.
+- **Security Lab** — self-contained experiments plus the Wireshark helper.
+- **Settings** — identity, contacts, relay address, presentation.
+
+The progressive handshake feed replays **recorded** `CryptoEvent`s at a chosen
+pace. The protocol itself is never delayed; the composer unlocks only after the
+session is authenticated *and* the visualization has finished or been skipped.
 
 ## Event architecture
 
 `RelayController._emit(type, phase, summary, data, explain, ok)` records a
-`CryptoEvent` at the exact point a protocol step really happens. The UI consumes
-these events for the Connection Explorer and Security dashboard. Events carry only
-public metadata (`fingerprint`, `eph_pub`, `seq`, `nonce`, sizes, request ids).
-Private keys, shared secrets and session keys are **never** placed in events.
+`CryptoEvent` at the exact point a protocol step really happens. Events carry only
+public metadata (`fingerprint`, `public_key`, `eph_pub`, signatures, request id,
+session id, seq, nonce, sizes). Private keys, shared secrets and session keys are
+**never** placed in events; the UI masks them as `*****`.
 
-## Separation of concerns
+## Security invariants
 
-Crypto is pure and testable (`ys_crypto.dart`), networking/state is in the
-controller, and presentation is in `main.dart`. The relay has no access to plaintext.
+- A relay-provided key never silently replaces a pinned contact key.
+- Approval is required for every session and is bound to a signed request id.
+- Approval does not imply identity verification.
+- Termination notices are signed and bound to the public session id; stale
+  notices for other sessions are ignored.
+- A message is accepted only if it decrypts under the current session keys and its
+  authenticated sequence number is fresh.

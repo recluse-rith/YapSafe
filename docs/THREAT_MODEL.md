@@ -24,7 +24,10 @@
 | Replay | sequence numbers + `last_seen`; handshake `eph_A` binding; approval request ids |
 | MITM | Ed25519 signatures over ephemeral keys, checked against trusted keys |
 | Impersonation | signed relay login + key pinning; signatures against trusted contacts |
-| Forged/replayed approval | Ed25519 signature over request id |
+| Forged/replayed approval | Ed25519 signature over length-prefixed request id |
+| Forged/replayed termination | Ed25519 signature + public session id bound to the current session |
+| Silent identity replacement | pinned key is never overwritten; explicit fingerprint re-verification required |
+| Cross-session termination replay | termination carries the session id; mismatched ids are ignored |
 | Name hijack at relay | TOFU key pin per name; signed challenge |
 | Key compromise later | ephemeral X25519 → forward secrecy |
 
@@ -49,3 +52,10 @@
 - Approval `connreject` is informational; a dropped/forged reject is handled by
   timeout/verify flow rather than trust.
 - There is a single message key per direction per session (no per-message ratchet).
+- A malicious relay can drop the authenticated `sessionend` notice. The local
+  endpoint stops immediately and a relay disconnect invalidates the session, but
+  guaranteed remote termination cannot be enforced against a relay that silently
+  drops packets. This is a stated limitation, not a hidden claim.
+- The public session id is derived from the shared secret with a dedicated HKDF
+  label. It is an identifier, not key material; it must never be treated as a
+  secret or used as a key.

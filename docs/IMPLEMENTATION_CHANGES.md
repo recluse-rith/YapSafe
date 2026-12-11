@@ -142,3 +142,59 @@ tracked in git. **They are treated as compromised.**
 - `assets/branding/yapsafe_logo.jpg` still not present on disk; the supplied image was
   only provided inline in chat and cannot be written to disk by the tool. The app
   keeps the graceful wordmark fallback; dropping the file in enables it everywhere.
+
+## V3 redesign (this revision)
+
+Continues the unfinished V2 UI redesign. The product now has exactly three
+sections: **Secure Chat**, **Security Lab**, **Settings**.
+
+### Behaviour changes
+
+1. **Relay connectivity separated from peer sessions.** `connect()` no longer
+   requires a peer. `requestSession(peer)` starts a conversation later; incoming
+   signed requests are adopted automatically (`_pendingIncoming` handles requests
+   whose key still has to be fetched).
+2. **Progressive handshake feed** in Secure Chat, built from the real recorded
+   `CryptoEvent`s. Slow/Normal/Fast/Skip controls; the protocol is never delayed.
+   Messaging unlocks only after the authenticated session exists *and* the feed is
+   complete or skipped. Real waiting states and failures are shown as they happen.
+3. **Bilateral session termination** with `sessionend`, an authenticated notice
+   bound to the public session id. Both sides disable messaging, discard keys and
+   stay connected to the relay.
+4. **Inline message inspection** replaces the standalone Message Inspector screen.
+5. **Self-contained Security Lab** (`lib/crypto/lab.dart`) replaces the global
+   relay attack-mode workflow. Tampering, replay and identity substitution run the
+   real crypto in isolated sessions; the replay experiment explicitly distinguishes
+   repeated plaintext from a duplicated encrypted packet.
+6. **Wireshark helper** moved into the Security Lab with a dynamic port.
+7. Removed the standalone Connection Explorer and Network Observatory screens; the
+   useful visuals/helpers were rebuilt inside Secure Chat and the Lab.
+
+### Security corrections
+
+- **Session id no longer exposes AES key bytes.** The previous unfinished change
+  used `hex(keyAB[0:8])`. It is replaced by a dedicated HKDF-SHA256 output
+  (`info = "YapSafe session id"`) derived from the X25519 shared secret. Both
+  endpoints compute the same value; no encryption key material is published.
+- **Pinned identities are never silently overwritten.** A relay key that differs
+  from the pinned contact key is held in `pendingKeyReplacement`, a warning is
+  shown, pending attempts are aborted, and only explicit fingerprint verification
+  applies it. A live authenticated session keeps its already-derived keys.
+- **Approval is not verification.** `acceptRequest()` no longer adds the peer to
+  the verified set; the popup states the distinction.
+- **Unambiguous signed encoding.** `connreq`, `connaccept` and `sessionend` now
+  use length-prefixed fields (`LP(label) || LP(id) || ...`), removing concatenation
+  ambiguity.
+- **Termination binding and replay resistance.** Termination requires a live
+  session with the same peer, an exact session-id match, a valid Ed25519 signature
+  and is ignored when duplicated. Old notices cannot end new sessions.
+- **Malformed input isolation.** A malformed protocol line or envelope is dropped
+  without breaking the message-processing chain; stale callbacks after disconnect
+  are ignored; concurrent requests yield `busy` rejections.
+
+### Tests and verification
+
+Flutter: `flutter analyze` clean, `flutter test` 25/25 passing (10 relay integration,
+4 lab, 5 UI, 5 responsive, 1 boot). Go: `go vet` clean, 14/14 crypto tests pass,
+race detector passes. `flutter build macos --debug` succeeds. Details and manual
+verification notes are in `docs/SECURITY_TESTS.md`.

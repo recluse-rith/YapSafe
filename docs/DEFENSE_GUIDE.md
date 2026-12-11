@@ -14,14 +14,27 @@ Plain-language walkthrough of the important parts so you can explain and defend 
 - `RelayController._requestConnection` / `_onConnReq` / `acceptRequest` /
   `_onConnAccept` — authenticated connection approval.
 - `RelayController._emit` — records real protocol events for the UI.
-- `relay_go/cmd/server` `getkey`/`setattack` — key directory + lab control.
+- `RelayController.endSession` / `handleSessionEnd` — authenticated, session-bound
+  bilateral termination.
+- `RelayController._onKey` — pinned-key enforcement (never silently overwritten).
+- `YSession.create` — derives the public session id with a separate HKDF label.
+- `Laboratory` (`crypto/lab.dart`) — isolated lab experiments using real crypto.
+- `relay_go/cmd/server` `getkey` — key directory (the optional `setattack` flag is
+  only for command-line relay demos; the app's Lab never uses it).
 
 ## Questions you should be able to answer
 
-1. **Why is a saved contact not enough to start a session?**
-   Because identity is pinned, but each *session* still needs explicit approval so a
-   stale/impersonation attempt isn't silently accepted. Approval is signed and bound
-   to a request id, so the relay can't forge or replay it.
+1. **Why is relay connectivity not a session?**
+   Being connected to the relay only provides presence and a key directory. Each
+   *session* needs explicit approval so a stale/impersonation attempt isn't silently
+   accepted. Approval is signed and bound to a request id, so the relay can't forge
+   or replay it. Approval is also separate from fingerprint verification.
+
+1b. **How can one side end the conversation safely?**
+   The ending side discards its keys immediately and sends a signed termination
+   notice bound to the public session id. The peer verifies the signature and the
+   session id before discarding its own session, so an old notice cannot end a newer
+   session.
 
 2. **How does the relay fail to read messages?**
    Only the endpoints derive the AES-256-GCM keys from the X25519 shared secret. The
@@ -48,7 +61,9 @@ Plain-language walkthrough of the important parts so you can explain and defend 
 
 ## How to demonstrate quickly
 
-- Open **Explorer** to show real handshake events and counters.
-- Open **Inspector** on a message to show seq/nonce/AAD/tag/ciphertext.
-- Use **Lab** → `tamper`/`replay` and show the client reject.
+- Watch the progressive handshake feed in **Secure Chat** (Slow/Normal/Fast/Skip).
+- Click a message bubble for the inline inspector (seq/nonce/AAD/tag/ciphertext).
+- Use **Security Lab** → run tamper / replay / identity substitution and show the
+  real rejection and packet data.
+- Press **End session** on one side and watch both sides terminate.
 - Run `sudo tcpdump -i lo0 -A tcp port 7001` and show no plaintext.

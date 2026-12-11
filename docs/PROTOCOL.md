@@ -1,7 +1,11 @@
-# YapSafe Protocol (v1 + approval extension)
+# YapSafe Protocol
 
 Transport: TCP, one JSON object per line (NDJSON). Byte fields are base64.
-`||` denotes concatenation. All public keys are 32 bytes; signatures 64 bytes.
+`||` denotes concatenation. `LP(x)` denotes length-prefixed encoding:
+`be16(len(x)) || x`. Variable-length fields in signed messages are always
+length-prefixed so the signed bytes are unambiguous.
+
+Public keys are 32 bytes; Ed25519 signatures 64 bytes.
 
 ## Envelope
 
@@ -9,45 +13,62 @@ Transport: TCP, one JSON object per line (NDJSON). Byte fields are base64.
 {"type": "...", "from": "<id>", "to": "<id>", "body": <object|string>, "text": "..."}
 ```
 
-The relay forwards any envelope addressed via `to`. It handles `getkey` and
-`setattack` itself (never forwarded).
+The relay forwards any envelope addressed with `to` (including `connreq`,
+`connaccept`, `connreject`, `hello`, `reply`, `msg` and `sessionend`). It handles
+`getkey` and `setattack` itself.
 
 ## 1. Identity
 
-Long-term Ed25519 key pair per user. Fingerprint = first 16 bytes of
+One long-term Ed25519 key pair per user. Fingerprint = first 16 bytes of
 SHA-256(public key), hex. Contacts store `{peer_id: public_key}`; a verified set
-records which fingerprints the user confirmed out of band.
+records which fingerprints the user confirmed out of band. A relay-provided key
+that differs from a pinned contact key is **never** applied automatically.
 
 ## 2. Relay login
 
 Relay sends `{type:"challenge", body:<base64 32 random bytes>}`.
 Client replies `{type:"login", from:<id>, body:{public_key, signature}}` where
 `signature = Ed25519.Sign(idKey, "YapSafe-v1|login" || challenge || id)`.
-Relay pins the first key per name (TOFU, `relay-users.json`) and rejects later
-logins under that name with a different key.
+The relay pins the first key per name (TOFU, `relay-users.json`) and rejects
+later logins under that name with a different key.
 
 ## 3. Key directory
 
 Client → relay: `{type:"getkey", text:"<peer>"}`.
 Relay → client: `{type:"key", from:"<peer>", body:<base64 public key>}` (or `error`).
-The client fetches an unknown peer key, then requires the user to verify the
-fingerprint before proceeding.
+
+Client behaviour:
+
+- unknown peer → store the key as first-contact (TOFU) and require an explicit
+  fingerprint verification before the initiator requests a session;
+- known peer with the **same** key → continue;
+- known peer with a **different** key → reject the update, abort any pending
+  attempt for that peer, show an identity-change warning, and only replace the
+  key after the user explicitly verifies the new fingerprint.
 
 ## 4. Authenticated connection approval (per session)
 
-A saved contact does **not** authorize a session. The initiator sends:
+A saved contact does **not** authorize a session.
+
+Initiator → responder:
 
 ```json
 {"type":"connreq","to":"bob","body":{
   "request_id":"<hex 16 bytes>",
-  "ts":"<unix millis>",
+  "ts":<unix millis>,
   "signature":"<base64>"
 }}
 ```
-`signature = Ed25519.Sign(idKey, "YapSafe-v1|connreq" || rid || from || to || ts_be8)`.
+`signature = Ed25519.Sign(idKey,
+  "YapSafe-v1|connreq" || LP(rid) || LP(from) || LP(to) || ts_be8)`.
 
-Responder verifies the signature against the trusted contact key, checks expiry
-(±120s) and duplicate `request_id`, then shows an approval popup. On accept:
+The responder verifies the signature against the pinned key, checks expiry
+(±120 s) and duplicate request ids, and shows the popup. If the requester's key is
+unknown, the responder fetches it first and then re-processes the request. The
+responder automatically adopts the requester as the current peer — no manual peer
+selection is needed.
+
+Responder → initiator on accept:
 
 ```json
 {"type":"connaccept","to":"alice","body":{
@@ -55,28 +76,43 @@ Responder verifies the signature against the trusted contact key, checks expiry
   "signature":"<base64>"
 }}
 ```
-`signature = Ed25519.Sign(idKey, "YapSafe-v1|connaccept" || rid || responder || requester)`.
+`signature = Ed25519.Sign(idKey,
+  "YapSafe-v1|connaccept" || LP(rid) || LP(responder) || LP(requester))`.
 
 On reject: `{"type":"connreject","to":"alice","text":"<reason>"}`.
 The initiator verifies the accept signature and that `request_id` matches its
-pending request before starting the handshake. The relay cannot forge or replay
-an approval (signature + bound id).
+pending request before starting the handshake.
+
+Concurrency rules: a request during an active session is rejected with
+`busy: active session`; a second pending request is rejected with
+`busy: pending request`; when both sides request simultaneously, the
+alphabetically smaller identity drives the handshake and the other side cancels
+its own pending request.
+
+Approval ≠ verification. Accepting a request does not add the peer to the verified
+set.
 
 ## 5. Handshake (only after approval)
 
 1. Alice: ephemeral X25519 pair `eph_A`;
    `sig_A = Ed25519.Sign(idKey, "YapSafe-v1|init" || eph_A || "bob")`,
    sends `hello {from,to,eph_pub,signature}`.
-2. Bob verifies against trusted key, creates `eph_B`,
+2. Bob verifies against the pinned key, creates `eph_B`,
    `sig_B = Ed25519.Sign(idKey, "YapSafe-v1|resp" || eph_B || "alice" || eph_A)`.
 3. `shared = X25519(eph_priv, peer_eph_pub)`.
-4. `HKDF-SHA256(secret=shared, salt=eph_A||eph_B, info="YapSafe session")` → 64 bytes:
+4. `salt = eph_A || eph_B`.
+   `HKDF-SHA256(secret=shared, salt, info="YapSafe session")` → 64 bytes:
    `key_A→B = okm[0:32]`, `key_B→A = okm[32:64]`.
-5. Key confirmation: initiator sends an encrypted **empty** message (seq 1). The
+5. **Session identifier** (public):
+   `session_id = hex(HKDF-SHA256(secret=shared, salt, info="YapSafe session id", 16))`.
+   A dedicated HKDF output, domain-separated from the encryption keys; it exposes
+   no key bytes. Both endpoints derive the same value.
+6. Key confirmation: initiator sends an encrypted **empty** message (seq 1). The
    responder switches to the new session only after it decrypts.
-6. Ephemeral private keys are dropped (forward secrecy).
+7. Ephemeral private keys are dropped (forward secrecy).
 
-Labels `|init`/`|resp`/`|connreq`/`|connaccept`/`|login` give domain separation.
+Labels `|login`, `|init`, `|resp`, `|connreq`, `|connaccept`, `|sessionend`
+provide domain separation.
 
 ## 6. Messages
 
@@ -87,9 +123,45 @@ Labels `|init`/`|resp`/`|connreq`/`|connaccept`/`|login` give domain separation.
 - Wire: `{type:"msg", body:{from,to,seq,nonce,ciphertext}}`.
 
 Receive: check from/to; reject `seq <= last_seq` (replay); GCM Open; only then
-update `last_seq`.
+update `last_seq`. A packet from a terminated session is rejected because the
+session keys and state are gone.
 
-## 7. Lab control
+## 7. Session termination
 
-`{type:"setattack", text:"tamper|replay|mitm|"}` — relay changes attack mode and
-broadcasts `{type:"attackstatus", text:<mode>}`. Only meaningful for the local lab.
+Either endpoint may terminate. The terminating side:
+
+1. invalidates the local session immediately (keys discarded),
+2. sends:
+
+```json
+{"type":"sessionend","to":"bob","body":{
+  "session_id":"<hex 16 bytes>",
+  "signature":"<base64>"
+}}
+```
+
+`signature = Ed25519.Sign(idKey,
+  "YapSafe-v1|sessionend" || LP(session_id_bytes) || LP(from) || LP(to))`.
+
+The receiver:
+
+1. requires a live session with that exact peer,
+2. requires the notice's `session_id` to equal the **current** session id
+   (a notice for an old or unknown session is ignored),
+3. ignores duplicates (the session id is recorded as terminated),
+4. verifies the Ed25519 signature against the pinned peer key,
+5. discards the session keys and disables messaging.
+
+Both users remain connected to the relay. A new conversation requires a new
+approval and fresh ephemeral keys.
+
+Known limitation: the relay can drop the notice; the local side still terminates
+and a relay disconnect invalidates the session, but guaranteed remote termination
+cannot be enforced against a malicious relay.
+
+## 8. Lab control (relay)
+
+`{type:"setattack", text:"tamper|replay|mitm|"}` changes the relay's demo attack
+mode. The YapSafe desktop client does **not** use this: the Security Lab runs
+self-contained local experiments with the real crypto code and never touches a
+live conversation. The relay flag remains available for command-line demos.

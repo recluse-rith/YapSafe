@@ -14,6 +14,8 @@ const labelLogin = 'YapSafe-v1|login';
 const labelInit = 'YapSafe-v1|init';
 const labelResp = 'YapSafe-v1|resp';
 const sessionInfo = 'YapSafe session';
+// Separate HKDF info string used only to derive the public session identifier.
+const sessionIdInfo = 'YapSafe session id';
 
 String hex(List<int> b) =>
     b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
@@ -37,6 +39,19 @@ List<int> concat(List<List<int>> parts) {
   }
   return out;
 }
+
+/// Length-prefixed encoding (big-endian 16-bit length + bytes).
+///
+/// Signed protocol messages concatenate several variable-length fields; plain
+/// concatenation is ambiguous (`"ab" + "c"` == `"a" + "bc"`). Prefixing every
+/// field with its length makes the signed byte string unambiguous.
+List<int> lp(List<int> bytes) {
+  final n = bytes.length;
+  if (n > 0xffff) throw ArgumentError('field too long to encode');
+  return [(n >> 8) & 0xff, n & 0xff, ...bytes];
+}
+
+List<int> lpStr(String s) => lp(utf8.encode(s));
 
 // HKDF-SHA256, identical to the Go implementation in handshake.go.
 List<int> hkdfSha256(List<int> secret, List<int> salt, List<int> info, int length) {
@@ -273,12 +288,18 @@ class YSession {
   final String myId, peerId;
   final bool iAmInitiator;
   final List<int> keyAB, keyBA;
+
+  /// Public, symmetric identifier for this session. Derived independently from
+  /// the X25519 shared secret with a dedicated HKDF info label, so it is
+  /// domain-separated from the AES keys and reveals no key material.
+  final String id;
+
   late final SecretKey _sendKey, _recvKey;
   int _sendSeq = 0;
   int _lastSeq = 0;
   bool destroyed = false;
 
-  YSession._(this.myId, this.peerId, this.iAmInitiator, this.keyAB, this.keyBA) {
+  YSession._(this.myId, this.peerId, this.iAmInitiator, this.keyAB, this.keyBA, this.id) {
     _sendKey = SecretKey(iAmInitiator ? keyAB : keyBA);
     _recvKey = SecretKey(iAmInitiator ? keyBA : keyAB);
   }
@@ -291,8 +312,12 @@ class YSession {
     required List<int> ephB,
     required bool iAmInitiator,
   }) async {
-    final okm = hkdfSha256(shared, concat([ephA, ephB]), utf8.encode(sessionInfo), 64);
-    return YSession._(myId, peerId, iAmInitiator, okm.sublist(0, 32), okm.sublist(32, 64));
+    final salt = concat([ephA, ephB]);
+    final okm = hkdfSha256(shared, salt, utf8.encode(sessionInfo), 64);
+    // A distinct HKDF output; both endpoints derive the same value.
+    final sid = hex(hkdfSha256(shared, salt, utf8.encode(sessionIdInfo), 16));
+    return YSession._(
+        myId, peerId, iAmInitiator, okm.sublist(0, 32), okm.sublist(32, 64), sid);
   }
 
   String get sendKeyLabel => iAmInitiator ? 'key A→B' : 'key B→A';

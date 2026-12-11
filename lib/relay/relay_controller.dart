@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -43,6 +44,54 @@ class HandshakeStep {
   final String detail;
   final DateTime time;
   HandshakeStep(this.title, this.detail) : time = DateTime.now();
+}
+
+/// A real, structured event emitted by the protocol engine. Consumed by the
+/// Connection Explorer and Security Dashboard. Never contains secrets.
+class CryptoEvent {
+  final String type; // e.g. SESSION_ESTABLISHED
+  final String phase; // Network / Approval / Handshake / Messaging
+  final String summary;
+  final Map<String, dynamic> data; // public, non-secret metadata only
+  final String? explain; // educational one-liner
+  final bool? ok; // true = success, false = rejected/failed, null = neutral
+  final DateTime time;
+  CryptoEvent(this.type, this.phase, this.summary,
+      {this.data = const {}, this.explain, this.ok})
+      : time = DateTime.now();
+}
+
+const labelConnReq = 'YapSafe-v1|connreq';
+const labelConnAccept = 'YapSafe-v1|connaccept';
+
+List<int> randomBytes(int n) {
+  final r = Random.secure();
+  return List<int>.generate(n, (_) => r.nextInt(256));
+}
+
+List<int> tsBe8(int millis) =>
+    [for (var i = 7; i >= 0; i--) (millis >> (i * 8)) & 0xff];
+
+List<int> hexToBytes(String s) => [
+      for (var i = 0; i < s.length; i += 2)
+        int.parse(s.substring(i, i + 2), radix: 16)
+    ];
+
+/// An inbound, authenticated connection request awaiting the user's decision.
+class IncomingRequest {
+  final String from;
+  final String requestId; // hex
+  final DateTime received;
+  final bool signatureValid;
+  final bool peerVerified;
+  final String fingerprint;
+  IncomingRequest({
+    required this.from,
+    required this.requestId,
+    required this.signatureValid,
+    required this.peerVerified,
+    required this.fingerprint,
+  }) : received = DateTime.now();
 }
 
 Future<Directory> _dataDir() async {
@@ -141,6 +190,31 @@ class RelayController extends ChangeNotifier {
   bool needsVerification = false;
   bool fetchingKey = false;
 
+  // Authenticated connection approval (per session; a saved contact is NOT enough)
+  bool approved = false; // this session was explicitly approved
+  bool awaitingApproval = false; // initiator waiting for connaccept
+  IncomingRequest? incomingRequest; // responder must Accept/Reject
+  String? _pendingRequestId; // our outgoing request id (hex)
+  DateTime? _pendingRequestAt;
+  final Set<String> _seenRequestIds = {};
+
+  // Structured, real crypto/protocol events + real counters for the dashboard.
+  final List<CryptoEvent> events = [];
+  int messagesEncrypted = 0;
+  int messagesDecrypted = 0;
+  int replayRejected = 0;
+  int authFailures = 0;
+  int handshakesRejected = 0;
+  int requestsRejected = 0;
+  DateTime? sessionStartedAt;
+
+  void _emit(String type, String phase, String summary,
+      {Map<String, dynamic> data = const {}, String? explain, bool? ok}) {
+    events.add(CryptoEvent(type, phase, summary,
+        data: data, explain: explain, ok: ok));
+    if (events.length > 600) events.removeRange(0, 200);
+  }
+
   Map<String, List<int>> storedIdentities = {};
 
   Future<void> init() async {
@@ -172,11 +246,25 @@ class RelayController extends ChangeNotifier {
     messages.clear();
     steps.clear();
     wireLog.clear();
+    events.clear();
     secure = false;
     connected = false;
     needsVerification = false;
     fetchingKey = false;
+    _resetApproval();
+    _emit('IDENTITY_LOADED', 'Identity', 'Loaded Ed25519 identity "$myId"',
+        data: {'fingerprint': identity!.fingerprint},
+        explain: 'Your long-term Ed25519 key proves who you are; the private key never leaves the device.');
     notifyListeners();
+  }
+
+  void _resetApproval() {
+    approved = false;
+    awaitingApproval = false;
+    incomingRequest = null;
+    _pendingRequestId = null;
+    _pendingRequestAt = null;
+    _seenRequestIds.clear();
   }
 
   void signOut() {
@@ -222,6 +310,7 @@ class RelayController extends ChangeNotifier {
     needsVerification = false;
     fetchingKey = false;
     _pendingHello = null;
+    _resetApproval();
 
     final parts = serverAddr.split(':');
     final host = parts[0].isEmpty ? 'localhost' : parts[0];
@@ -231,6 +320,9 @@ class RelayController extends ChangeNotifier {
     _socket = sock;
     connected = true;
     status = 'connected to $serverAddr';
+    _emit('RELAY_CONNECTED', 'Network', 'TCP connection to relay $serverAddr',
+        data: {'host': host, 'port': port},
+        explain: 'Both clients reach a relay over TCP. The relay only forwards bytes; it is untrusted.');
     notifyListeners();
     _sub = sock
         .cast<List<int>>()
@@ -251,10 +343,16 @@ class RelayController extends ChangeNotifier {
     secure = false;
     _session = null;
     _next = null;
+    if (secure) {
+      _emit('SESSION_TERMINATED', 'Session', 'Session ended; keys discarded.',
+          explain: 'On disconnect the session keys are dropped. Reconnecting needs fresh keys and a new approval.');
+      sessionStartedAt = null;
+    }
     _pending = null;
     _pendingHello = null;
     needsVerification = false;
     fetchingKey = false;
+    _resetApproval();
     notifyListeners();
   }
 
@@ -295,6 +393,8 @@ class RelayController extends ChangeNotifier {
         status = 'logged in as $myId';
         steps.add(HandshakeStep('Relay login',
             'Signed the relay challenge with the Ed25519 identity key (proof of key ownership).'));
+        _emit('RELAY_LOGGED_IN', 'Network', 'Authenticated to relay as "$myId"',
+            explain: 'The relay checks a signature over its random challenge, so a name cannot be hijacked while the real owner is registered.');
         notifyListeners();
         await _ensurePeerKey();
         break;
@@ -304,6 +404,10 @@ class RelayController extends ChangeNotifier {
           await saveContacts(myId, contacts);
           fetchingKey = false;
           _system('fetched $peerId public key from the relay (trust on first use)');
+          _emit('PEER_KEY_FETCHED', 'Identity',
+              'Fetched $peerId public key from relay',
+              data: {'fingerprint': fingerprintOf(contacts[peerId]!)},
+              explain: 'Keys come from the relay on first contact (TOFU). Verify the fingerprint before trusting it.');
           await _afterKeyReady();
         }
         break;
@@ -316,10 +420,26 @@ class RelayController extends ChangeNotifier {
           } else if (initiator &&
               verifiedPeers.contains(peerId) &&
               !needsVerification &&
+              !approved &&
               _session == null) {
-            await _startHandshake();
+            await _requestConnection();
           }
         }
+        break;
+      case 'connreq':
+        await _onConnReq(from, body as Map<String, dynamic>);
+        break;
+      case 'connaccept':
+        await _onConnAccept(from, body as Map<String, dynamic>);
+        break;
+      case 'connreject':
+        _pendingRequestId = null;
+        awaitingApproval = false;
+        requestsRejected++;
+        _error('$peerId rejected your connection request: $text');
+        _emit('CONNECTION_REJECTED', 'Approval', 'Peer rejected the connection request',
+            ok: false,
+            explain: 'Without approval no keys are derived and no messages can flow.');
         break;
       case 'attackstatus':
         attackMode = text;
@@ -370,11 +490,13 @@ class RelayController extends ChangeNotifier {
       return;
     }
     needsVerification = false;
-    if (initiator) {
-      await _startHandshake();
-    } else {
-      status = 'waiting for $peerId to start the handshake';
-      notifyListeners();
+    if (!approved) {
+      if (initiator) {
+        await _requestConnection();
+      } else {
+        status = 'waiting for $peerId to request a connection';
+        notifyListeners();
+      }
     }
   }
 
@@ -388,16 +510,10 @@ class RelayController extends ChangeNotifier {
     await saveVerified(myId, verifiedPeers);
     needsVerification = false;
     _system('you verified $peerId fingerprint — trusting this key');
-    final h = _pendingHello;
-    _pendingHello = null;
-    if (h != null) {
-      // The peer already tried to start; answer now that we trust their key.
-      await _onHello(h);
-    } else if (initiator) {
-      await _startHandshake();
-    } else {
-      status = 'waiting for $peerId to start the handshake';
-    }
+    _emit('PEER_IDENTITY_VERIFIED', 'Identity', 'Verified $peerId fingerprint',
+        data: {'fingerprint': peerFingerprint ?? ''},
+        explain: 'Pinning the fingerprint binds the name to a specific key, defeating relay key-substitution.');
+    await _afterKeyReady();
     notifyListeners();
   }
 
@@ -406,16 +522,195 @@ class RelayController extends ChangeNotifier {
     await disconnect();
   }
 
+  // ---- Authenticated connection approval ----------------------------------
+  Future<void> _requestConnection() async {
+    final rid = randomBytes(16);
+    final ridHex = hex(rid);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final msg = concat([
+      utf8.encode(labelConnReq),
+      rid,
+      utf8.encode(myId),
+      utf8.encode(peerId),
+      tsBe8(now),
+    ]);
+    final sig = await identity!.sign(msg);
+    _pendingRequestId = ridHex;
+    _pendingRequestAt = DateTime.fromMillisecondsSinceEpoch(now);
+    awaitingApproval = true;
+    approved = false;
+    _send({
+      'type': 'connreq',
+      'to': peerId,
+      'body': {'request_id': ridHex, 'ts': now, 'signature': b64(sig)}
+    });
+    _emit('CONNECTION_REQUEST_SENT', 'Approval',
+        'Sent an authenticated connection request to $peerId',
+        data: {'request_id': ridHex},
+        explain:
+            'The request is signed with your Ed25519 key, so the relay cannot forge who is asking.');
+    status = 'waiting for $peerId to approve the connection';
+    notifyListeners();
+  }
+
+  Future<void> _onConnReq(String from, Map<String, dynamic> body) async {
+    if (from != peerId) return;
+    final ridHex = body['request_id'];
+    final ts = (body['ts'] as num?)?.toInt() ?? 0;
+    final sigB64 = body['signature'];
+    final key = contacts[peerId];
+    if (ridHex is! String || sigB64 is! String || key == null) return;
+
+    final rid = hexToBytes(ridHex);
+    final msg = concat([
+      utf8.encode(labelConnReq),
+      rid,
+      utf8.encode(from),
+      utf8.encode(myId),
+      tsBe8(ts),
+    ]);
+    final ok = await verifyEd25519(key, msg, unb64(sigB64));
+    final expired = (DateTime.now().millisecondsSinceEpoch - ts).abs() > 120000;
+    final dup = _seenRequestIds.contains(ridHex);
+
+    if (!ok) {
+      authFailures++;
+      _emit('SIGNATURE_REJECTED', 'Approval',
+          'Connection request signature invalid',
+          ok: false,
+          explain: 'A forged request cannot produce a valid Ed25519 signature.');
+      _send({'type': 'connreject', 'to': from, 'text': 'invalid request signature'});
+      return;
+    }
+    if (expired) {
+      _send({'type': 'connreject', 'to': from, 'text': 'request expired'});
+      _emit('CONNECTION_EXPIRED', 'Approval', 'Ignored an expired request',
+          ok: false);
+      return;
+    }
+    if (dup) {
+      _send({'type': 'connreject', 'to': from, 'text': 'duplicate request'});
+      return;
+    }
+    _seenRequestIds.add(ridHex);
+    incomingRequest = IncomingRequest(
+      from: from,
+      requestId: ridHex,
+      signatureValid: ok,
+      peerVerified: verifiedPeers.contains(from),
+      fingerprint: fingerprintOf(key),
+    );
+    _emit('CONNECTION_REQUEST_RECEIVED', 'Approval',
+        '$from requests a secure session',
+        data: {
+          'request_id': ridHex,
+          'signature_valid': ok,
+          'peer_verified': verifiedPeers.contains(from),
+        },
+        explain:
+            'A saved contact still requires explicit approval for every new session.');
+    notifyListeners();
+  }
+
+  Future<void> acceptRequest() async {
+    final req = incomingRequest;
+    incomingRequest = null;
+    if (req == null) return;
+    final rid = hexToBytes(req.requestId);
+    final msg = concat([
+      utf8.encode(labelConnAccept),
+      rid,
+      utf8.encode(myId),
+      utf8.encode(req.from),
+    ]);
+    final sig = await identity!.sign(msg);
+    _send({
+      'type': 'connaccept',
+      'to': req.from,
+      'body': {'request_id': req.requestId, 'signature': b64(sig)}
+    });
+    approved = true;
+    _emit('CONNECTION_APPROVED', 'Approval',
+        'You approved the connection with ${req.from}',
+        ok: true,
+        data: {'request_id': req.requestId},
+        explain:
+            'Your signed approval is bound to this request id, so the relay cannot forge or replay it.');
+    status = 'approved — waiting for $peerId to start the handshake';
+    notifyListeners();
+  }
+
+  void rejectRequest() {
+    final req = incomingRequest;
+    incomingRequest = null;
+    if (req == null) return;
+    _send({'type': 'connreject', 'to': req.from, 'text': 'rejected by user'});
+    requestsRejected++;
+    _emit('CONNECTION_REJECTED', 'Approval',
+        'You rejected the connection request from ${req.from}',
+        ok: false);
+    notifyListeners();
+  }
+
+  Future<void> _onConnAccept(String from, Map<String, dynamic> body) async {
+    if (from != peerId) return;
+    final key = contacts[peerId];
+    final ridHex = body['request_id'];
+    final sigB64 = body['signature'];
+    if (key == null || ridHex is! String || sigB64 is! String) return;
+    if (_pendingRequestId == null || ridHex != _pendingRequestId) {
+      authFailures++;
+      _emit('APPROVAL_REJECTED', 'Approval',
+          'Approval did not match any pending request', ok: false);
+      return;
+    }
+    final msg = concat([
+      utf8.encode(labelConnAccept),
+      hexToBytes(ridHex),
+      utf8.encode(from),
+      utf8.encode(myId),
+    ]);
+    final ok = await verifyEd25519(key, msg, unb64(sigB64));
+    if (!ok) {
+      authFailures++;
+      _error('REJECTED approval from "$from": invalid signature (forged?)');
+      _emit('SIGNATURE_REJECTED', 'Approval',
+          'Approval signature invalid (possible forgery)', ok: false);
+      return;
+    }
+    _pendingRequestId = null;
+    awaitingApproval = false;
+    approved = true;
+    _emit('CONNECTION_APPROVED', 'Approval',
+        '$from approved the connection',
+        ok: true,
+        data: {'signature_valid': true},
+        explain:
+            'The approval is authenticated with the peer key and bound to the request id.');
+    await _startHandshake();
+  }
+
   Future<void> _startHandshake() async {
+    if (!approved) return; // never start a session without explicit approval
     final (in_, hello) = await Initiator.start(identity!, peerId);
     _pending = in_;
     _session = null;
     _next = null;
     secure = false;
     handshakeVerifiedFingerprint = null;
+    _emit('EPHEMERAL_KEY_GENERATED', 'Handshake',
+        'Generated fresh ephemeral X25519 key pair',
+        data: {'eph_pub': b64(hello.ephPub)},
+        explain:
+            'Fresh ephemeral keys give forward secrecy: they are discarded after the session.');
     steps.add(HandshakeStep('X25519 key exchange (init)',
         'Generated an ephemeral X25519 key pair and signed it with the Ed25519 identity key.'));
+    _emit('HANDSHAKE_SIGNED', 'Handshake',
+        'Signed ephemeral key with Ed25519 identity',
+        explain:
+            'Signing the ephemeral key binds this session to your long-term identity.');
     _send({'type': 'hello', 'to': peerId, 'body': hello.toJson()});
+    _emit('HANDSHAKE_SENT', 'Handshake', 'Sent signed handshake to $peerId');
     notifyListeners();
   }
 
@@ -428,23 +723,42 @@ class RelayController extends ChangeNotifier {
       _error('REJECTED handshake from "${hello.from}": no trusted key yet');
       return;
     }
-    if (!verifiedPeers.contains(peerId)) {
-      // Don't drop the handshake — hold it until we verify the fingerprint.
-      _pendingHello = hello;
-      needsVerification = true;
-      status = 'verify $peerId fingerprint to accept the handshake';
-      notifyListeners();
+    if (!approved) {
+      // No session without explicit approval, even for a saved contact.
+      handshakesRejected++;
+      _error('REJECTED handshake from "$peerId": connection not approved');
+      _emit('HANDSHAKE_REJECTED', 'Handshake',
+          'Rejected handshake from $peerId: no approval', ok: false,
+          explain: 'A stored contact does not authorize a session; approval is required each time.');
       return;
     }
+    _emit('HANDSHAKE_RECEIVED', 'Handshake', 'Received signed handshake from $peerId',
+        data: {'eph_pub': b64(hello.ephPub)},
+        explain: 'The ephemeral public key is signed with the peer identity key.');
     try {
       final res = await respond(identity!, contacts, hello);
       _next = res.session;
+      _emit('SIGNATURE_VERIFIED', 'Handshake',
+          'Verified initiator Ed25519 signature', ok: true);
+      _emit('EPHEMERAL_KEY_GENERATED', 'Handshake',
+          'Generated responder ephemeral X25519 key pair',
+          data: {'eph_pub': b64(res.reply.ephPub)});
+      _emit('SHARED_SECRET_COMPUTED', 'Handshake',
+          'Computed X25519 shared secret', explain:
+              'X25519 lets both sides derive the same secret without sending it.');
+      _emit('SESSION_KEYS_DERIVED', 'Handshake',
+          'Derived directional AES-256-GCM keys with HKDF-SHA256', explain:
+              'Two separate keys (A→B and B→A) prevent nonce/key reuse across directions.');
       _send({'type': 'reply', 'to': peerId, 'body': res.reply.toJson()});
+      _emit('HANDSHAKE_SENT', 'Handshake', 'Sent signed handshake reply');
       steps.add(HandshakeStep('X25519 key exchange (resp)',
           'Verified the initiator signature against the trusted contact key, generated own X25519 pair.'));
       _system('handshake from $peerId, waiting for their confirmation');
     } catch (err) {
+      authFailures++;
       _error('REJECTED handshake from "$peerId": $err');
+      _emit('AUTHENTICATION_FAILED', 'Handshake',
+          'Handshake rejected from $peerId', ok: false, data: {'reason': '$err'});
       _send({'type': 'reject', 'to': peerId, 'text': err.toString()});
     }
     notifyListeners();
@@ -461,19 +775,36 @@ class RelayController extends ChangeNotifier {
       _pending = null;
       _next = null;
       secure = true;
+      sessionStartedAt = DateTime.now();
       handshakeVerifiedFingerprint = fingerprintOf(contacts[reply.from]!);
+      _emit('SIGNATURE_VERIFIED', 'Handshake',
+          'Verified responder Ed25519 signature', ok: true);
+      _emit('SHARED_SECRET_COMPUTED', 'Handshake',
+          'Computed X25519 shared secret');
+      _emit('SESSION_KEYS_DERIVED', 'Handshake',
+          'Derived directional AES-256-GCM keys with HKDF-SHA256');
       steps.add(HandshakeStep('Signature verified',
           'Reply signature verified against trusted key. Fingerprint ${handshakeVerifiedFingerprint!}'));
       steps.add(HandshakeStep('HKDF → session keys',
           'Derived key A→B and key B→A (64 bytes) from X25519 shared secret. Each direction has its own AES-256-GCM key.'));
       final confirm = await s.encrypt(const []);
       _send({'type': 'msg', 'to': peerId, 'body': confirm.wire.toJson()});
+      _emit('KEY_CONFIRMATION_SENT', 'Handshake',
+          'Sent encrypted key-confirmation (empty message, seq 1)');
       steps.add(HandshakeStep('Key confirmation',
           'Sent an encrypted empty message (seq 1) proving we hold the new keys.'));
+      _emit('SESSION_ESTABLISHED', 'Session',
+          'Secure session established with $peerId', ok: true,
+          data: {'fingerprint': handshakeVerifiedFingerprint},
+          explain:
+              'Keys are confirmed and the session is active. Messages are now end-to-end encrypted.');
       _system('secure session established with $peerId');
       notifyListeners();
     } catch (err) {
+      handshakesRejected++;
       _error('REJECTED handshake reply: $err');
+      _emit('AUTHENTICATION_FAILED', 'Handshake',
+          'Handshake reply rejected', ok: false, data: {'reason': '$err'});
       _send({'type': 'reject', 'to': peerId, 'text': err.toString()});
     }
   }
@@ -494,7 +825,15 @@ class RelayController extends ChangeNotifier {
         _next = null;
         used = _session;
         secure = true;
+        sessionStartedAt = DateTime.now();
         handshakeVerifiedFingerprint = fingerprintOf(contacts[m.from]!);
+        _emit('KEY_CONFIRMATION_VERIFIED', 'Handshake',
+            'Verified peer key confirmation', ok: true,
+            explain:
+                'A message that decrypts under the new keys proves the peer holds them.');
+        _emit('SESSION_ESTABLISHED', 'Session',
+            'Secure session established with ${m.from}', ok: true,
+            data: {'fingerprint': handshakeVerifiedFingerprint});
         _system('secure session established with ${m.from} (confirmation received)');
       } catch (_) {
         clear = null;
@@ -505,11 +844,24 @@ class RelayController extends ChangeNotifier {
         (clear, aadBytes, tag) = await _session!.decrypt(m);
         used = _session;
       } catch (err) {
-        _error('REJECTED message seq ${m.seq}: $err');
+        final msg = err.toString();
+        if (msg.contains('replayed') || msg.contains('seq too old')) {
+          replayRejected++;
+          _emit('REPLAY_REJECTED', 'Messaging',
+              'Rejected replayed message seq ${m.seq}', ok: false,
+              explain:
+                  'Sequence numbers in the AAD and a last-seen check stop replays.');
+        } else {
+          authFailures++;
+          _emit('AUTHENTICATION_FAILED', 'Messaging',
+              'Rejected message seq ${m.seq} (bad tag / tampered)', ok: false);
+        }
+        _error('REJECTED message seq ${m.seq}: $msg');
         return;
       }
     }
     if (clear == null) {
+      authFailures++;
       _error('REJECTED message seq ${m.seq}: decryption failed');
       return;
     }
@@ -521,6 +873,12 @@ class RelayController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    messagesDecrypted++;
+    _emit('MESSAGE_AUTHENTICATED', 'Messaging',
+        'Authenticated message seq ${m.seq}', ok: true,
+        data: {'seq': m.seq, 'bytes': clear.length});
+    _emit('MESSAGE_DECRYPTED', 'Messaging', 'Decrypted message seq ${m.seq}',
+        data: {'seq': m.seq});
     messages.add(ChatMessage(
       MsgKind.theirs,
       utf8.decode(clear),
@@ -542,7 +900,20 @@ class RelayController extends ChangeNotifier {
     final s = _session;
     if (s == null || text.trim().isEmpty) return;
     final sent = await s.encrypt(utf8.encode(text));
+    messagesEncrypted++;
+    _emit('MESSAGE_ENCRYPTED', 'Messaging',
+        'Encrypted message seq ${sent.wire.seq} with ${s.sendKeyLabel}',
+        data: {
+          'seq': sent.wire.seq,
+          'plaintext_bytes': utf8.encode(text).length,
+          'ciphertext_bytes': sent.wire.ciphertext.length,
+          'nonce': b64(sent.wire.nonce),
+        },
+        explain:
+            'AES-256-GCM produces ciphertext plus a 16-byte tag; the seq is bound in the AAD.');
     _send({'type': 'msg', 'to': peerId, 'body': sent.wire.toJson()});
+    _emit('PACKET_SENT', 'Network', 'Sent encrypted packet seq ${sent.wire.seq}',
+        data: {'seq': sent.wire.seq});
     messages.add(ChatMessage(
       MsgKind.mine,
       text,
@@ -570,6 +941,12 @@ class RelayController extends ChangeNotifier {
     _session = null;
     _next = null;
     secure = false;
+    approved = false;
+    sessionStartedAt = null;
+    _emit('SESSION_TERMINATED', 'Session',
+        'Session keys destroyed (forward secrecy demo)', ok: true,
+        explain:
+            'Captured ciphertext from this session can no longer be decrypted.');
     _system('🔒 Session keys destroyed. Captured ciphertext can no longer be decrypted (forward secrecy).');
     notifyListeners();
   }

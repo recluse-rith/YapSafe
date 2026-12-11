@@ -1,158 +1,227 @@
-# YapSafe · Flutter (transparent E2E messenger)
+# YapSafe V2 — Interactive Educational E2E Cryptography Platform
 
-A Flutter desktop client for the YapSafe end-to-end encrypted messenger, built to
-*show* its cryptography instead of hiding it. Same wire protocol and crypto as the
-Go implementation (X25519, Ed25519, HKDF-SHA256, AES-256-GCM, sequence-number
-replay protection) — a Flutter client interoperates with the Go relay and even the
-Go CLI client.
+YapSafe is an end-to-end encrypted desktop messenger **built to be inspected**. Two
+users talk through an untrusted relay while the app *shows* the real cryptographic
+operations: the connection approval, the signed X25519 handshake, HKDF key
+derivation, AES-256-GCM message encryption, and replay/tamper rejection.
 
-This is an **educational cryptographic prototype**, not a production messenger.
+It is an **educational prototype**, not a production messenger and not
+Signal-equivalent. Every "secure" indicator in the UI is derived from actual
+runtime events — never hardcoded.
 
-## What makes it different
+> A Flutter desktop client (macOS / Windows / Linux) plus a Go relay and Go CLI
+> reference client. The Flutter and Go clients speak the same wire protocol and
+> are proven to interoperate by tests.
 
-1. **Crypto Inspector** — tap any message bubble to see its `seq`, 12-byte nonce,
-   16-byte GCM auth tag, the AAD (from/to/seq), the direction key (`key A→B` /
-   `key B→A`) and the "signature verified against fingerprint" badge.
-2. **Attack Lab** — flip the relay into `tamper`, `replay` or `mitm` mode live and
-   watch messages get rejected in the chat, in real time.
-3. **What the server sees** — a live panel of the raw JSON envelopes on the wire
-   (base64 ciphertext only, never your text).
-4. **Handshake visualization** — a step-by-step, timestamped timeline of the
-   X25519 exchange → Ed25519 signature checks → HKDF key derivation → key
-   confirmation.
-5. **Forward-secrecy demo** — "Destroy session keys" drops the ephemeral keys;
-   previously captured ciphertext can no longer be decrypted.
-6. **Key-first identity** — "you are your key"; no phone number or account. Each
-   identity has a fingerprint and a QR code for in-person trust.
+## Educational objectives
 
-## Requirements (macOS, Windows, Linux)
+- Understand how an authenticated, forward-secret session is established.
+- See the difference between **encoding** (base64/hex) and **encryption**.
+- Observe ciphertext on the wire with Wireshark and confirm plaintext never leaves
+  the endpoint.
+- Learn why signatures + trusted fingerprints defeat impersonation and MITM.
+- Run controlled attacks (tamper, replay, MITM) and watch the real client reject them.
 
-- **Flutter 3.22+** (Material 3; tested on 3.44 / Dart 3.12).
-- **Go 1.20+** to run the bundled relay (Go 1.21+ recommended).
-- A **desktop** target. This client uses raw TCP sockets (`dart:io`), so run it on
-  **macOS / Windows / Linux desktop — NOT Flutter web**.
+## Features
 
-Per-OS toolchain prerequisites (run `flutter doctor` and fix anything red):
+1. **Secure Chat** — normal messaging stays simple.
+2. **Connection Explorer** — live, event-driven timeline of the actual session setup.
+3. **Message Inspector** — per-message seq, nonce, AAD, ciphertext, GCM tag, key direction.
+4. **Security Lab** — drive the relay into `tamper` / `replay` / `mitm` and see real rejections.
+5. **Learn & Verify** — algorithms, threat model, and platform-specific Wireshark steps.
+6. **Security dashboard** — real counters (encrypted/decrypted, replays rejected, auth failures).
+7. **Authenticated connection approval** — a saved contact still must approve each new session.
 
-| OS | Extra tools needed to build the desktop app |
-|---|---|
-| **macOS** | Xcode + Command Line Tools. Network entitlement is already configured. |
-| **Windows** | Visual Studio 2022 with the **Desktop development with C++** workload. |
-| **Linux** | `clang cmake ninja-build pkg-config libgtk-3-dev` (e.g. `sudo apt install ...`). |
+## Supported platforms
 
-Install Flutter: <https://docs.flutter.dev/get-started/install>. Then
-`flutter devices` should list `macos`, `windows` or `linux`.
+- **macOS desktop** — verified in this repository (built + tested here).
+- **Windows / Linux desktop** — platform folders are included; builds must be run on
+  those OSes / CI and are marked *unverified* here (no toolchain in this environment).
+- **Not Flutter web** (the client uses raw TCP sockets via `dart:io`).
 
-> **macOS note:** the app is sandboxed. It needs
-> `com.apple.security.network.client` in `macos/Runner/DebugProfile.entitlements`
-> and `Release.entitlements` (already set in this project). Without it, connecting
-> fails with `SocketException ... Operation not permitted, errno = 1`. Entitlements
-> are compiled in, so **rebuild** after changing them (hot reload won't apply them).
-
-## Run it
-
-### 1. Start the relay (Terminal 1)
+## Architecture
 
 ```
+┌───────────────┐   signed+encrypted JSON over TCP   ┌───────────────┐
+│  Flutter      │ ─────────────────────────────────▶ │  Go relay     │
+│  client A     │                                     │ (untrusted)   │
+│  (Dart crypto)│ ◀───────────────────────────────── │ routes only   │
+└───────────────┘                                     └───────┬───────┘
+        ▲                                                     │
+        │                ┌───────────────┐                    │
+        └── same protocol│  Go CLI       │◀───────────────────┘
+                         │  client (ref) │
+                         └───────────────┘
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Cryptographic algorithms
+
+| Purpose | Algorithm |
+|---|---|
+| Identity / signatures | Ed25519 |
+| Ephemeral key exchange | X25519 |
+| Session key derivation | HKDF-SHA256 (64 bytes → 2 directional keys) |
+| Authenticated encryption | AES-256-GCM |
+| Replay protection | 64-bit sequence numbers bound in the AAD |
+
+All primitives use established libraries (`dart:cryptography`, Go stdlib). No
+primitive is hand-implemented (HKDF is composed from stdlib HMAC in both clients).
+
+## Prerequisites & exact versions
+
+- Flutter **3.22+** (developed/verified on **3.44.5 / Dart 3.12.2**).
+- Go **1.20+** (verified on **1.27.3**). `crypto/ecdh` requires 1.20.
+- Dart packages (see `pubspec.yaml`): `cryptography ^2.7.0`, `crypto ^3.0.3`,
+  `qr_flutter ^4.1.0`, `path_provider ^2.1.4`. `pubspec.lock` is committed.
+- Go modules: standard library only (no third-party deps).
+
+### Platform toolchains
+
+- **macOS:** Xcode + Command Line Tools. Network entitlement already configured in
+  `macos/Runner/*.entitlements` (`com.apple.security.network.client`).
+- **Windows:** Visual Studio 2022 with *Desktop development with C++*.
+- **Linux:** `clang cmake ninja-build pkg-config libgtk-3-dev` (e.g.
+  `sudo apt install ...`).
+
+## Installation
+
+```bash
+git clone -b test https://github.com/recluse-rith/YapSafe
+cd YapSafe
+git checkout test
+flutter pub get
+```
+
+No pre-existing identity files are required: identities are generated in-app
+(Flutter) or via `client init` (Go). Never commit `*.key` files.
+
+## Run
+
+### 1. Relay (Terminal 1)
+
+```bash
 cd relay_go
 go run ./cmd/server -addr :7001
 ```
 
-The relay prints `relay listening on :7001`. The bundled relay is patched to accept a
-live `setattack` control message (that powers the in-app Attack Lab). Default port is
-**7001** because macOS AirPlay owns 7000. If 7001 is busy you'll see
-`bind: address already in use` — see Troubleshooting.
+Port **7001** (macOS AirPlay owns 7000). Use a fresh key-pin file with
+`-users demo-users.json` if a name is already pinned to another key.
 
-### 2. Run the app (Terminal 2)
+### 2. Flutter app (Terminal 2 and 3)
 
-```
-cd yapsafe_app
-flutter pub get
-flutter run -d macos      # macOS
-# flutter run -d windows  # Windows
-# flutter run -d linux    # Linux
+```bash
+cd .
+flutter run -d macos       # macOS
+# flutter run -d windows   # Windows
+# flutter run -d linux     # Linux
 ```
 
-### 3. Two users on one machine (Alice + Bob)
+Open a second window for the second identity. macOS: another `flutter run`, or
+`open -n build/macos/Build/Products/Debug/yapsafe_app.app`.
 
-Each app instance picks its own identity from the start screen (a profile picker),
-so you can run Alice and Bob side by side — open a **second window** with the same
-`flutter run -d <your-os>` in another terminal (each prompts for which profile).
+### 3. Establish an approved secure session
 
-macOS shortcut to launch a second copy of the built app:
-`open -n build/macos/Build/Products/Debug/yapsafe_app.app`
+1. In each window pick/create an identity (`alice`, `bob`).
+2. Both: Relay `localhost:7001`, Peer ID = the other user, tap **Connect**.
+3. The app auto-fetches the peer key. Compare the **fingerprint** and tap
+   **"I verified — trust this key"** on both.
+4. The initiator sends an authenticated **connection request**. The responder sees a
+   popup with the requester's name, verification status and fingerprint → **Accept**
+   or **Reject**. (A saved contact does not auto-authorize a new session.)
+5. Once accepted, the X25519 handshake runs automatically and the chat input appears
+   when the session is **secure** (keys confirmed).
 
-Then, in **each** window:
+### Send encrypted messages
 
-1. Set **Relay host:port** = `localhost:7001`, **Peer ID** = the other user, and press
-   **Connect** in both windows.
-2. The app **auto-fetches** the peer's public key from the relay (no copy/paste
-   needed) and shows a yellow **"Verify … before chatting"** banner with the peer's
-   **fingerprint**. Compare it with the other person's screen (in person or over a
-   trusted channel). If it matches, tap **"I verified — trust this key"** on **both**
-   sides. This one-time step is required before the handshake will run.
-3. Once both have verified, the handshake runs automatically (the alphabetically-first
-   ID, e.g. `alice`, initiates). When you see "secure session", start typing.
-4. Tap any bubble for the **Crypto Inspector**; use the top-right icons for the
-   **Attack Lab**, **server view**, **handshake timeline** and **destroy keys**.
+Type in the composer at the bottom once "secure session" is shown. Tap a bubble →
+**Message Inspector**.
 
-> Key exchange is **trust-on-first-use**: the first key the relay hands out for a name
-> is trusted once you verify its fingerprint. A malicious relay could substitute a key
-> on the very first contact, which is exactly why you must compare fingerprints before
-> tapping "I verified". You can still add keys manually via the QR/identity sheet.
+### Connection Explorer / Inspector / Lab / Learn
 
-### Run on two machines / over the internet
+Use the left navigation rail: **Chat, Explorer, Inspector, Lab, Learn**.
+- Explorer shows real protocol events + the Security dashboard.
+- Inspector shows a message's real encryption lifecycle.
+- Lab toggles relay attack modes (`tamper`, `replay`, `mitm`) and shows real rejections.
+- Learn has algorithms, threat model and Wireshark instructions.
 
-Start the relay on a machine both peers can reach (a VPS with a public IP, a home
-port-forward, or a tunnel) and point each client at it:
+### Wireshark / packet capture
 
+See [docs/WIRESHARK_GUIDE.md](docs/WIRESHARK_GUIDE.md). Quick version:
+- macOS: `sudo tcpdump -i lo0 -A tcp port 7001`
+- Linux: `sudo tcpdump -i lo -A tcp port 7001`
+- Windows: Wireshark + Npcap, loopback adapter, filter `tcp.port == 7001`
+
+You will see base64 ciphertext, nonces, seq numbers, public keys and signatures —
+never the message text. Metadata (who/when/size) remains visible.
+
+### Go CLI (reference client)
+
+```bash
+cd relay_go
+go run ./cmd/client init alice
+go run ./cmd/client init bob
+# add each other's public keys (printed by init), then:
+go run ./cmd/client chat -id alice -peer bob
+go run ./cmd/client chat -id bob -peer alice
 ```
-# relay host
-go run ./cmd/server -addr :7001
-# each client: set Relay host:port to <relay-ip>:7001
+
+## Automated tests
+
+```bash
+# Go
+cd relay_go && go test ./... && go test -race ./crypto/ && go vet ./...
+# Flutter
+cd .. && flutter analyze && flutter test
 ```
 
-Traffic is end-to-end encrypted, so the relay only ever sees ciphertext.
-
-## How it maps to the project
-
-| Requirement | Where |
-|---|---|
-| Two users through a relay | `relay_go/cmd/server`, `lib/relay/relay_controller.dart` |
-| Terminal/desktop chat UI | `lib/main.dart` |
-| Pre-established trusted keys | identity sheet (QR + fingerprint), `contacts_<id>.json` |
-| Encrypted text only | `lib/crypto/ys_crypto.dart` (AES-256-GCM) |
-| Tamper / replay / MITM demo | Attack Lab → relay `-attack` modes |
-| Wireshark proof | "What the server sees" panel (ciphertext only) |
-
-## Files
-
-- `lib/crypto/ys_crypto.dart` — identity, signed handshake, HKDF, AES-GCM session, replay check (byte-compatible with the Go package).
-- `lib/relay/relay_controller.dart` — TCP connection, login, handshake state machine, message routing, inspector data.
-- `lib/main.dart` — the UI and all six features.
-- `relay_go/` — the Go relay (and reference CLI client) this app talks to.
-
-## Persistence
-
-Identities are stored per profile in the app support directory
-(`identities.json`, `contacts_<id>.json`). Use "Switch identity" in the identity
-sheet to change profile.
+`test/integration_test.dart` builds and starts the Go relay and proves: verify →
+approve → handshake → bidirectional chat; rejected approval never establishes a
+session; tampered and replayed ciphertext are rejected.
 
 ## Troubleshooting
 
-- **`SocketException ... Operation not permitted, errno = 1` (macOS)** — the App Sandbox is blocking outbound sockets. Ensure `com.apple.security.network.client` is `true` in both `macos/Runner/*.entitlements`, then **rebuild** (`flutter run -d macos`); a hot reload won't apply entitlement changes.
-- **`bind: address already in use` (relay)** — a relay is already running on that port. Find and stop it, then retry:
-  - macOS/Linux: `lsof -nP -iTCP:7001 -sTCP:LISTEN` then `kill <pid>`
-  - Windows (PowerShell): `Get-NetTCPConnection -LocalPort 7001` then `Stop-Process -Id <pid>`
-  - or just use another port (`-addr :7002`) and set the app's Relay host:port to `localhost:7002`.
-- **`Connection refused`** — the relay isn't running or the host:port is wrong. Start `relay_go` first.
-- **`no key known for <peer> yet`** — the peer has never connected to this relay. Have them **Connect** once (logs in and registers their key), then Connect again.
-- **`<name> is registered with a different key`** — the relay pinned that name to a different key than the one you're using (e.g. you regenerated the identity, or the relay's `relay-users.json` is stale). Either keep using the original identity, or start the relay with a fresh users file: `go run ./cmd/server -addr :7001 -users demo-users.json`.
-- **`peer is not a trusted contact`** — you connected with a different **Peer ID** than the person contacting you, or their key isn't registered yet. Disconnect, set the Peer ID correctly, reconnect so the key can be auto-fetched, then verify the fingerprint.
-- **`handshake signature is invalid`** — the stored contact key is stale. Remove/re-add the contact with the peer's current public key.
-- **`<name> is registered with a different key`** — the relay pinned that name to a different key. Start the relay with a fresh users file: `go run ./cmd/server -addr :7001 -users demo-users.json`.
-- **`not the person you are chatting with`** — the **Peer ID** you clicked *Connect* with doesn't match who is connecting to you. Click **Disconnect**, set Alice's Peer ID = `bob` and Bob's Peer ID = `alice`, then **Connect** again. (The field is locked while connected; you must Disconnect to change it.)
-- **Both show "connected, no session" and nothing happens** — the handshake failed or the peer IDs are swapped. Disconnect both, verify Peer IDs, and ensure both have each other's public key, then reconnect. Alice initiates.
-- **Attack Lab does nothing** — it needs the bundled (patched) relay running; the buttons send `setattack` to it.
-- **Web build fails / no sockets** — expected; run a desktop target, not Chrome.
-- **"Relay: ... is offline, message dropped"** — the other person's app isn't connected to the same relay yet. Start both clients; the handshake re-sends automatically.
+- **`SocketException ... errno = 1` (macOS)** — sandbox blocked sockets; ensure
+  `com.apple.security.network.client` is set in both entitlements, then rebuild.
+- **`bind: address already in use`** — a relay already runs on the port. Stop it
+  (`lsof -nP -iTCP:7001 -sTCP:LISTEN` → `kill <pid>`) or use another port.
+- **`no key known for <peer> yet`** — the peer must Connect once so the relay learns
+  their key.
+- **`<name> is registered with a different key`** — the relay pinned that name to a
+  different key. Keep the original identity or start the relay with `-users demo-users.json`.
+- **`connection not approved`** — accept the approval popup on the responder side.
+- **`peer is not a trusted contact`** — wrong Peer ID or the key isn't fetched yet;
+  Disconnect, fix the Peer ID, reconnect, verify.
+- **Web build fails** — expected; run a desktop target.
+
+## Security assumptions & limitations
+
+- Threat model: malicious/curious relay, passive network observer, active tampering.
+  See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+- Not covered: metadata privacy, DoS by the relay, stolen unlocked device, first-use
+  key substitution by a malicious relay (mitigated by out-of-band fingerprint verify),
+  lack of double-ratchet / post-compromise security, no audit.
+- The demo private keys that were previously committed must be treated as compromised
+  (removed from the tree; history not rewritten). See docs/IMPLEMENTATION_CHANGES.md.
+
+## Project structure
+
+```
+lib/
+  crypto/ys_crypto.dart        # Ed25519, X25519, HKDF, AES-GCM, replay
+  relay/relay_controller.dart  # sockets, login, approval, handshake, events
+  main.dart                    # 5-area UI: Chat/Explorer/Inspector/Lab/Learn
+relay_go/
+  crypto/                      # Go reference crypto + tests
+  cmd/server/                  # relay (getkey/setattack support)
+  cmd/client/                  # Go CLI reference client
+test/                          # widget + self-contained integration tests
+docs/                          # architecture, protocol, threat model, guides
+```
+
+## References
+
+- RFC 7748 (X25519), RFC 8032 (Ed25519), RFC 5869 (HKDF), NIST SP 800-38D (GCM).
+- Go `crypto/ecdh`, `crypto/ed25519`, `crypto/aes`, `crypto/cipher`.
+- Dart `package:cryptography`.

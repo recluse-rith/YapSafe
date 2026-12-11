@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [test, rith]
+  pull_request:
+
+jobs:
+  go:
+    name: Go relay / crypto
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Test
+        working-directory: relay_go
+        run: |
+          go vet ./...
+          go test ./...
+          go test -race ./crypto/
+
+  flutter:
+    name: Flutter analyze + test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.5'
+          channel: stable
+      - name: Install deps
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze
+      - name: Test (includes self-contained integration test that builds the Go relay)
+        run: flutter test

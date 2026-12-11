@@ -23,3 +23,9 @@ relay_go/yapsafe-server
 
 # OS
 .DS_Store
+
+# Never commit private identity material or relay key pins
+relay_go/*.key
+relay_go/*-contacts.json
+relay_go/relay-users.json
+*.key

@@ -12,12 +12,21 @@ sudo tcpdump -i lo0 -A tcp port 7001
 ```
 Or Wireshark: choose `lo0`, display filter `tcp.port == 7001`.
 
-## Linux (loopback)
+## Linux (loopback) — including Kali / Parrot
 
 ```bash
 sudo tcpdump -i lo -A tcp port 7001
 ```
 Wireshark: choose `lo`, filter `tcp.port == 7001`.
+
+To capture as a normal user instead of root (Debian/Kali/Parrot/Ubuntu):
+
+```bash
+sudo dpkg-reconfigure wireshark-common     # answer Yes
+sudo usermod -aG wireshark "$USER"
+# log out and back in, then:
+wireshark
+```
 
 ## Windows
 

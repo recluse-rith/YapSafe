@@ -212,3 +212,14 @@ verification notes are in `docs/SECURITY_TESTS.md`.
   the chat header, and refuses to request/send to a known-offline peer. Sending is
   blocked while the peer is unavailable.
 - Startup splash now stays for at least **3 seconds** so the logo is visible.
+
+## V3.2 Cross-platform packaging
+
+- README now documents explicit setup/run instructions for macOS, Linux
+  (Ubuntu/Debian/**Kali**/**Parrot**) and Windows, including the Flutter Linux
+  toolchain, Go 1.20+ installation, profile paths, loopback capture permissions and
+  Kali/Parrot troubleshooting.
+- Added `scripts/run_linux.sh` (`relay|alice|bob|both`) and
+  `scripts/run_windows.ps1` (`relay|alice|bob|both`) so the three-terminal workflow
+  is available on Linux and Windows in addition to the macOS scripts.
+- Wireshark guide now includes the Debian/Kali/Parrot `dumpcap` group setup.

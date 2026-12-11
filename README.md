@@ -159,50 +159,233 @@ sidebar and in Settings. If the asset is ever missing, a clean lock fallback is
 used automatically rather than a substitute image. See
 `assets/branding/README.txt`.
 
-## Building and running
+## Supported platforms
 
-Prerequisites: Flutter 3.22+ (verified on 3.44.5 / Dart 3.12.2) and Go 1.20+
-(verified on 1.27.3).
+| OS | Status | Notes |
+|---|---|---|
+| **macOS** (Apple Silicon / Intel) | Verified here | Xcode + Command Line Tools |
+| **Linux** (Ubuntu, Debian, **Kali**, **Parrot**) | Supported — build on your machine | GTK 3 + the Flutter Linux toolchain |
+| **Windows 10/11** | Supported — build on your machine | Visual Studio 2022 "Desktop development with C++" |
+
+YapSafe is a **native desktop app** that uses raw TCP sockets (`dart:io`).
+Flutter **web is not supported** (browsers cannot open raw TCP sockets). The
+two instances must run on the same machine (using `localhost`) or on machines that
+can reach the relay over TCP.
+
+## Prerequisites (all OSes)
+
+- **Flutter 3.22+** (this repo is verified on 3.44.5 / Dart 3.12.2).
+- **Go 1.20+** (verified on 1.27.3). `crypto/ecdh` needs Go 1.20 or newer.
+- Git.
+
+Check them:
 
 ```bash
-cd /Users/rith/YapSafe
+flutter --version
+go version
+```
+
+---
+
+## Linux setup (Ubuntu, Debian, Kali, Parrot)
+
+Kali/Parrot do **not** ship Flutter by default, and their packaged Go can be older
+than 1.20 — follow the steps below instead of assuming they exist.
+
+### 1. System packages
+
+```bash
+sudo apt update
+sudo apt install -y curl git unzip xz-utils zip libglu1-mesa \
+  clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+```
+
+### 2. Install Flutter (stable)
+
+```bash
+cd ~
+git clone https://github.com/flutter/flutter.git -b stable
+export PATH="$PATH:$HOME/flutter/bin"
+echo 'export PATH="$PATH:$HOME/flutter/bin"' >> ~/.bashrc   # persist for future shells
+flutter config --enable-linux-desktop
+flutter doctor
+```
+
+Accept the Android/Xcode warnings — only the **Linux desktop** toolchain is needed.
+Then download the Linux engine artifacts once:
+
+```bash
+flutter precache --linux
+```
+
+### 3. Install Go 1.20+ (only if `go version` is older or missing)
+
+```bash
+# Option A: distro package (check the version afterwards!)
+sudo apt install -y golang-go && go version
+
+# Option B: official tarball (use arm64 instead of amd64 on ARM machines)
+GO_VERSION=1.23.4
+curl -LO "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
+sudo rm -rf /usr/local/go
+sudo tar -C /usr/local -xzf "go${GO_VERSION}.linux-amd64.tar.gz"
+export PATH="$PATH:/usr/local/go/bin"
+echo 'export PATH="$PATH:/usr/local/go/bin"' >> ~/.bashrc
+go version
+```
+
+### 4. Build and run
+
+```bash
+cd ~/YapSafe          # wherever you cloned the repo
+flutter pub get
+flutter build linux --debug
+```
+
+The binary is at `build/linux/x64/debug/bundle/yapsafe_app`
+(`build/linux/arm64/debug/bundle/yapsafe_app` on ARM).
+
+Use the three terminals (relay, Alice, Bob):
+
+```bash
+# Terminal 1 — relay
+cd ~/YapSafe && bash scripts/run_relay.sh
+
+# Terminal 2 — Alice
+cd ~/YapSafe && bash scripts/run_linux.sh alice
+
+# Terminal 3 — Bob
+cd ~/YapSafe && bash scripts/run_linux.sh bob
+
+# or both app windows at once:
+cd ~/YapSafe && bash scripts/run_linux.sh both
+```
+
+The app does not need root privileges. Only packet capture (`tcpdump`/Wireshark)
+does.
+
+### Kali / Parrot troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `flutter: command not found` | `export PATH="$PATH:$HOME/flutter/bin"` (and re-open the terminal) |
+| `Unable to find suitable cmake` / `ninja` | install the system packages above |
+| `GTK 3 development files not found` | `sudo apt install libgtk-3-dev` |
+| Go build says `crypto/ecdh` not found | Go is too old — install 1.20+ (tarball above) |
+| `flutter build linux` says desktop is disabled | `flutter config --enable-linux-desktop` |
+| Wireshark cannot capture `lo` as a normal user | `sudo dpkg-reconfigure wireshark-common` → Yes, then `sudo usermod -aG wireshark $USER`, log out/in |
+| Two windows show the same identity | launch them with `YAPSAFE_PROFILE=alice` and `YAPSAFE_PROFILE=bob` (the scripts do this) |
+
+---
+
+## macOS setup
+
+```bash
+xcode-select --install          # if not already installed
+brew install go                 # or download Go 1.20+ from go.dev
+flutter config --enable-macos-desktop
+flutter doctor
+```
+
+```bash
+cd ~/YapSafe
 flutter pub get
 flutter build macos --debug
 ```
 
-### First-time profiles
-
-Launch the app once and create both identities (`alice`, then *Settings →
-Switch identity* → create `bob`). After that, both profiles are persisted on this
-machine and the scripts select them automatically via `YAPSAFE_PROFILE`.
-
-### Three-terminal workflow
-
-Terminal 1 — relay:
-
 ```bash
-cd /Users/rith/YapSafe
-bash scripts/run_relay.sh
+# Terminal 1 — relay
+cd ~/YapSafe && bash scripts/run_relay.sh
+
+# Terminal 2 — Alice
+cd ~/YapSafe && bash scripts/run_alice.sh
+
+# Terminal 3 — Bob
+cd ~/YapSafe && bash scripts/run_bob.sh
+
+# or both at once
+cd ~/YapSafe && bash scripts/run_both.sh
 ```
 
-Terminal 2 — Alice:
+---
 
-```bash
-cd /Users/rith/YapSafe
-bash scripts/run_alice.sh
+## Windows setup (PowerShell)
+
+1. Install **Visual Studio 2022** with **Desktop development with C++**.
+2. Install **Flutter** for Windows and add `flutter\bin` to `PATH`.
+3. Install **Go 1.20+** (MSI from go.dev) and confirm `go version`.
+4. Enable the desktop toolchain:
+
+```powershell
+flutter config --enable-windows-desktop
+flutter doctor
 ```
 
-Terminal 3 — Bob:
+Build:
 
-```bash
-cd /Users/rith/YapSafe
-bash scripts/run_bob.sh
+```powershell
+cd $HOME\YapSafe
+flutter pub get
+flutter build windows --debug
 ```
 
-`bash scripts/run_both.sh` launches both at once. On other OSes use
-`flutter run -d windows|linux` and set `YAPSAFE_PROFILE=alice|bob`.
+Run (three PowerShell terminals, or use the helper script):
 
-### Establish a conversation
+```powershell
+# Terminal 1 — relay
+cd $HOME\YapSafe\relay_go
+go run ./cmd/server -addr :7001
+
+# Terminal 2 — Alice
+cd $HOME\YapSafe
+$env:YAPSAFE_PROFILE="alice"
+.\build\windows\x64\runner\Debug\yapsafe_app.exe
+
+# Terminal 3 — Bob
+cd $HOME\YapSafe
+$env:YAPSAFE_PROFILE="bob"
+.\build\windows\x64\runner\Debug\yapsafe_app.exe
+```
+
+Or, from the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run_windows.ps1 relay   # terminal 1
+powershell -ExecutionPolicy Bypass -File scripts\run_windows.ps1 alice   # terminal 2
+powershell -ExecutionPolicy Bypass -File scripts\run_windows.ps1 bob     # terminal 3
+```
+
+If the build succeeded in Release mode instead, use
+`build\windows\x64\runner\Release\yapsafe_app.exe`.
+
+---
+
+## First-time profiles (one machine)
+
+With both windows open:
+
+1. In the first window create the identity `alice`.
+2. Open **Settings → Switch identity**, then create `bob`.
+3. Launch again with `YAPSAFE_PROFILE=alice` / `=bob` (or the scripts) — each window
+   then starts on its own profile.
+
+Profiles are stored per OS:
+
+- macOS: `~/Library/Application Support/yapsafe/`
+- Linux: `~/.local/share/yapsafe/` (or `$XDG_DATA_HOME/yapsafe`)
+- Windows: `%APPDATA%\yapsafe\`
+
+Contacts and verified fingerprints are stored per profile:
+`contacts_<id>.json`, `verified_<id>.json`.
+
+## Two machines instead of one
+
+Run the relay on one machine and enter `<relay-ip>:7001` in both apps. Make sure TCP
+port 7001 is reachable (e.g. `sudo ufw allow 7001/tcp` on Ubuntu; on Kali the
+firewall is usually disabled by default). On a VM, remember that `localhost` refers
+to the VM itself.
+
+## Establish a conversation
 
 1. Alice and Bob each connect to `localhost:7001` (Secure Chat → **Connect to
    relay**). Bob does not select a peer.
@@ -222,7 +405,7 @@ bash scripts/run_bob.sh
 cd /Users/rith/YapSafe
 flutter analyze
 flutter test
-flutter build macos --debug
+flutter build macos --debug      # or: flutter build linux --debug / flutter build windows --debug
 
 cd relay_go
 go vet ./...

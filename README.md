@@ -150,11 +150,11 @@ stdlib). HKDF is composed from standard HMAC-SHA256.
 
 ## Branding
 
-The supplied logo is expected at `assets/branding/yapsafe_logo.jpg` and is
+The supplied YapSafe logo lives at `assets/branding/yapsafe_logo.jpg` and is
 registered in `pubspec.yaml`. It is displayed on the startup screen, in the
-sidebar and in Settings. If the file is absent the existing clean lock/wordmark
-fallback is used automatically — no code change is required. No substitute logo
-is generated. See `assets/branding/README.txt`.
+sidebar and in Settings. If the asset is ever missing, a clean lock fallback is
+used automatically rather than a substitute image. See
+`assets/branding/README.txt`.
 
 ## Building and running
 

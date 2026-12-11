@@ -198,3 +198,11 @@ Flutter: `flutter analyze` clean, `flutter test` 25/25 passing (10 relay integra
 4 lab, 5 UI, 5 responsive, 1 boot). Go: `go vet` clean, 14/14 crypto tests pass,
 race detector passes. `flutter build macos --debug` succeeds. Details and manual
 verification notes are in `docs/SECURITY_TESTS.md`.
+
+## V3.1 UI polish
+
+- Supplied YapSafe logo added at `assets/branding/yapsafe_logo.jpg`; startup,
+  sidebar and Settings use it (fallback remains).
+- Removed the About YapSafe panel from Settings.
+- Removed the Dark/Light theme switch; the app uses the single curated dark theme.
+  Reduce-motion remains in Appearance.

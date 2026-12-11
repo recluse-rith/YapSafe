@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'theme.dart';
 
-/// Renders the supplied YapSafe logo. The asset was not present in the
-/// repository when this build was produced, so a clean wordmark fallback is used
-/// rather than a fabricated substitute image. Drop the real file at
-/// `assets/branding/yapsafe_logo.jpg` and it will be used automatically.
+/// Renders the supplied YapSafe logo at `assets/branding/yapsafe_logo.jpg`.
+/// If the asset is ever missing, a clean lock fallback is used rather than a
+/// fabricated substitute image.
 class BrandLogo extends StatelessWidget {
   const BrandLogo({super.key, this.size = 96, this.showWordmark = true});
   final double size;

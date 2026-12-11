@@ -22,7 +22,6 @@ class YapSafeApp extends StatefulWidget {
 
 class _YapSafeAppState extends State<YapSafeApp> {
   final RelayController c = RelayController();
-  ThemeMode mode = ThemeMode.dark;
   bool reduceMotion = false;
   bool ready = false;
   String status = 'Initializing YapSafe';
@@ -59,9 +58,8 @@ class _YapSafeAppState extends State<YapSafeApp> {
     return MaterialApp(
       title: 'YapSafe',
       debugShowCheckedModeBanner: false,
-      theme: YS.theme(Brightness.light),
-      darkTheme: YS.theme(Brightness.dark),
-      themeMode: mode,
+      theme: YS.theme(Brightness.dark),
+      themeMode: ThemeMode.dark,
       home: !ready
           ? _Splash(status: status)
           : AnimatedBuilder(
@@ -73,9 +71,7 @@ class _YapSafeAppState extends State<YapSafeApp> {
                 return MainShell(
                   c: c,
                   reduceMotion: reduceMotion,
-                  onTheme: (m) => setState(() => mode = m),
                   onReduceMotion: (v) => setState(() => reduceMotion = v),
-                  dark: mode == ThemeMode.dark,
                 );
               },
             ),
@@ -98,7 +94,7 @@ class _Splash extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const BrandLogo(size: 120),
+            const BrandLogo(size: 150, showWordmark: false),
             const SizedBox(height: 18),
             Text('See the science behind secure communication.',
                 style: TextStyle(color: yc.text2, fontSize: 14)),
@@ -151,7 +147,8 @@ class _IdentityGateState extends State<_IdentityGate> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Center(child: BrandLogo(size: 88)),
+                    const Center(
+                        child: BrandLogo(size: 96, showWordmark: false)),
                     const SizedBox(height: 8),
                     Text('Welcome to YapSafe',
                         textAlign: TextAlign.center,
@@ -225,15 +222,11 @@ class MainShell extends StatefulWidget {
     super.key,
     required this.c,
     required this.reduceMotion,
-    required this.onTheme,
     required this.onReduceMotion,
-    required this.dark,
   });
   final RelayController c;
   final bool reduceMotion;
-  final ValueChanged<ThemeMode> onTheme;
   final ValueChanged<bool> onReduceMotion;
-  final bool dark;
   @override
   State<MainShell> createState() => _MainShellState();
 }
@@ -432,8 +425,6 @@ class _MainShellState extends State<MainShell> {
       case 2:
         return SettingsView(
           c: c,
-          dark: widget.dark,
-          onTheme: widget.onTheme,
           reduceMotion: widget.reduceMotion,
           onReduceMotion: widget.onReduceMotion,
         );
@@ -2240,14 +2231,10 @@ class SettingsView extends StatefulWidget {
   const SettingsView({
     super.key,
     required this.c,
-    required this.dark,
-    required this.onTheme,
     required this.reduceMotion,
     required this.onReduceMotion,
   });
   final RelayController c;
-  final bool dark;
-  final ValueChanged<ThemeMode> onTheme;
   final bool reduceMotion;
   final ValueChanged<bool> onReduceMotion;
   @override
@@ -2424,43 +2411,30 @@ class _SettingsViewState extends State<SettingsView> {
         const SizedBox(height: 14),
         _panel(
           context,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Appearance',
-                  style: TextStyle(
-                      fontWeight: FontWeight.bold, color: yc.text)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 16, runSpacing: 8, children: [
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text('Theme',
-                      style: TextStyle(color: yc.text2, fontSize: 12)),
-                  const SizedBox(width: 12),
-                  SegmentedButton<bool>(
-                    style: const ButtonStyle(
-                        visualDensity: VisualDensity.compact,
-                        textStyle:
-                            WidgetStatePropertyAll(TextStyle(fontSize: 10))),
-                    segments: const [
-                      ButtonSegment(value: true, label: Text('Dark')),
-                      ButtonSegment(value: false, label: Text('Light')),
-                    ],
-                    selected: {widget.dark},
-                    onSelectionChanged: (s) => widget.onTheme(
-                        s.first ? ThemeMode.dark : ThemeMode.light),
-                  ),
-                ]),
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text('Reduce motion',
-                      style: TextStyle(color: yc.text2, fontSize: 12)),
-                  const SizedBox(width: 4),
-                  Switch(
-                      value: widget.reduceMotion,
-                      onChanged: widget.onReduceMotion),
-                ]),
-              ]),
-            ],
-          ),
+          child: Row(children: [
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Appearance',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, color: yc.text)),
+                    const SizedBox(height: 6),
+                    Text(
+                        'Reduce motion skips the progressive handshake animation.',
+                        style: TextStyle(fontSize: 11, color: yc.text2)),
+                  ]),
+            ),
+            const SizedBox(width: 12),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('Reduce motion',
+                  style: TextStyle(color: yc.text2, fontSize: 12)),
+              const SizedBox(width: 4),
+              Switch(
+                  value: widget.reduceMotion,
+                  onChanged: widget.onReduceMotion),
+            ]),
+          ]),
         ),
         const SizedBox(height: 14),
         _panel(
@@ -2483,32 +2457,6 @@ class _SettingsViewState extends State<SettingsView> {
                 },
                 child: const Text('Save')),
           ]),
-        ),
-        const SizedBox(height: 14),
-        _panel(
-          context,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                const BrandMark(size: 22),
-                const SizedBox(width: 8),
-                Text('About YapSafe',
-                    style: TextStyle(
-                        fontWeight: FontWeight.bold, color: yc.text)),
-              ]),
-              const SizedBox(height: 8),
-              Text(
-                  'YapSafe — interactive secure messaging.\n'
-                  'X25519 · Ed25519 · HKDF-SHA256 · AES-256-GCM · authenticated sequence numbers.',
-                  style:
-                      TextStyle(fontSize: 12, color: yc.text2, height: 1.4)),
-              const SizedBox(height: 6),
-              Text(
-                  'Educational prototype — not audited, not production-grade. Metadata and denial of service are not fully protected.',
-                  style: TextStyle(fontSize: 11, color: YS.warning)),
-            ],
-          ),
         ),
       ],
     );

@@ -69,8 +69,6 @@ Widget shell(RelayController c, {bool reduceMotion = true}) => MaterialApp(
       home: MainShell(
         c: c,
         reduceMotion: reduceMotion,
-        onTheme: (_) {},
         onReduceMotion: (_) {},
-        dark: true,
       ),
     );

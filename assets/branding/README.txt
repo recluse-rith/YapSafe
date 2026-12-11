@@ -1,2 +1,2 @@
-Place the supplied YapSafe logo here as yapsafe_logo.jpg
-See https://github.com/recluse-rith/YapSafe — asset was not present in the repo.
+YapSafe logo: assets/branding/yapsafe_logo.jpg (supplied).
+Displayed on the startup screen, in the sidebar and in Settings.

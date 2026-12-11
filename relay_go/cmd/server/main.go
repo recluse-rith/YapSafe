@@ -14,9 +14,8 @@ import (
 	ys "yapsafe/crypto"
 )
 
-
 type Envelope struct {
-	Type string          `json:"type"` 
+	Type string          `json:"type"`
 	From string          `json:"from,omitempty"`
 	To   string          `json:"to,omitempty"`
 	Body json.RawMessage `json:"body,omitempty"`
@@ -24,14 +23,14 @@ type Envelope struct {
 }
 
 type conn struct {
-	mu  sync.Mutex 
+	mu  sync.Mutex
 	enc *json.Encoder
 }
 
 func (c *conn) send(e Envelope) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.enc.Encode(e) 
+	c.enc.Encode(e)
 }
 
 var (
@@ -118,9 +117,11 @@ func handle(nc net.Conn) {
 	}
 	users[name] = c
 	others := []*conn{}
+	online := []string{}
 	for n, o := range users {
 		if n != name {
 			others = append(others, o)
+			online = append(online, n)
 		}
 	}
 	mu.Unlock()
@@ -128,6 +129,9 @@ func handle(nc net.Conn) {
 	for _, o := range others {
 		o.send(Envelope{Type: "online", From: name})
 	}
+	// Tell the newly connected client who is already online (presence snapshot).
+	presence, _ := json.Marshal(online)
+	c.send(Envelope{Type: "presence", Body: presence})
 
 	for sc.Scan() {
 		var e Envelope
@@ -169,10 +173,22 @@ func handle(nc net.Conn) {
 	}
 
 	mu.Lock()
-	if users[name] == c {
+	removed := users[name] == c
+	if removed {
 		delete(users, name)
 	}
+	remaining := []*conn{}
+	if removed {
+		for n, o := range users {
+			if n != name {
+				remaining = append(remaining, o)
+			}
+		}
+	}
 	mu.Unlock()
+	for _, o := range remaining {
+		o.send(Envelope{Type: "offline", From: name})
+	}
 	log.Printf("%s disconnected", name)
 }
 
@@ -181,7 +197,7 @@ func forward(sender *conn, e Envelope) {
 	dst := users[e.To]
 	mu.Unlock()
 	if dst == nil {
-		sender.send(Envelope{Type: "error", Text: e.To + " is offline, message dropped"})
+		sender.send(Envelope{Type: "offline", From: e.To})
 		return
 	}
 

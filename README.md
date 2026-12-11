@@ -38,6 +38,9 @@ presence and a key directory — nothing else. A secure session starts only when
 someone requests a conversation and the other side approves it.
 
 - **Alice** connects, enters Bob's ID and taps **Request secure session**.
+- Presence is real: the relay reports who is online, so Alice sees `Active` /
+  `Unavailable` and cannot request an offline peer. If Bob disconnects mid-session,
+  Alice is warned and sending is blocked until he reconnects.
 - **Bob** does not select Alice or press connect. While connected to the relay he
   automatically receives a popup with Alice's identity, fingerprint, signature
   result and trust status.
@@ -232,6 +235,7 @@ Actual results for this revision are recorded in
 
 - exactly three navigation sections,
 - relay-only connection and automatic incoming requests without peer preselection,
+- presence (active/unavailable), offline request refusal and blocked sends,
 - approval and rejection, progressive handshake visualization,
 - messaging unavailable before the authenticated session,
 - bidirectional encrypted communication,

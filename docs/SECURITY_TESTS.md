@@ -22,47 +22,52 @@ go test -race ./...
 | Suite | Command | Result |
 |---|---|---|
 | Flutter analyzer | `flutter analyze` | **No issues found** |
-| Flutter tests | `flutter test` | **25/25 passed** |
+| Flutter tests | `flutter test` | **27/27 passed** |
 | macOS debug build | `flutter build macos --debug` | **Built** |
 | Go vet | `go vet ./...` | **clean** |
 | Go unit tests | `go test ./...` | **14/14 passed** (`yapsafe/crypto`) |
 | Go race detector | `go test -race ./...` | **passed** |
 | App launch smoke test | built `.app` started against a real relay | **stayed running**, no crash |
 
-## Flutter test breakdown (25)
+## Flutter test breakdown (27)
 
-### `test/integration_test.dart` — 10 (real Go relay, no mocks)
+### `test/integration_test.dart` — 12 (real Go relay, no mocks)
 
 The test builds and starts the Go relay itself. Each test creates fresh
 identities and uses relay-only connections (no peer preselection).
 
 1. **relay-only connection** — both clients connect; no session, no session id,
    `sendText` is a no-op, no messages are produced.
-2. **automatic request + approval + bidirectional chat** — Alice requests Bob by
+2. **presence** — Alice connects while Bob is offline: she is told Bob is
+   unavailable and the request is refused. After Bob connects, both see each other
+   as active; when Bob disconnects, Alice receives the offline update.
+3. **automatic request + approval + bidirectional chat** — Alice requests Bob by
    ID; Bob automatically receives the popup without selecting a peer; after
    approval the X25519 handshake completes and messages flow both ways. Both
    endpoints derive the **same session id**.
-3. **rejection** — Bob rejects; no session is established on either side and both
+4. **rejection** — Bob rejects; no session is established on either side and both
    remain connected to the relay.
-4. **Alice-initiated termination** — Bob receives and validates the authenticated
+5. **Alice-initiated termination** — Bob receives and validates the authenticated
    notice, both sessions are invalidated, and packets/messages from the terminated
    session are rejected.
-5. **Bob-initiated termination** — Alice's messaging is disabled after Bob ends the
+6. **Bob-initiated termination** — Alice's messaging is disabled after Bob ends the
    session; both remain connected.
-6. **reconnection** — a new approval produces fresh ephemeral keys and a
+7. **reconnection** — a new approval produces fresh ephemeral keys and a
    **different session id**; messages flow in the new session.
-7. **stale termination notice** — a captured, correctly signed notice for session 1
+8. **stale termination notice** — a captured, correctly signed notice for session 1
    is replayed during session 2 and is ignored (a `STALE_TERMINATION_IGNORED` event
    is recorded); a correctly signed notice for session 2 still terminates it.
-8. **public-key substitution** — a relay-supplied key that differs from the pinned
+9. **public-key substitution** — a relay-supplied key that differs from the pinned
    contact key does not overwrite it; the identity-change state is raised, a new
    request is blocked until explicit verification, and only explicit verification
    replaces the key. A live authenticated session is not broken by the directory
    change.
-9. **packets from a terminated session** — an exact encrypted packet captured
+10. **peer unavailable** — after the peer disconnects from the relay, sending is
+    blocked locally (nothing is encrypted or added to the chat).
+11. **packets from a terminated session** — an exact encrypted packet captured
    before termination is re-delivered after the session ends and is rejected
    (nothing decrypts, no chat message is added).
-10. **repeated legitimate plaintext** — two `"Hello"` messages are accepted
+12. **repeated legitimate plaintext** — two `"Hello"` messages are accepted
     (different packets/sequence numbers); no replay rejection is recorded.
 
 ### `test/lab_test.dart` — 4 (real crypto, isolated)

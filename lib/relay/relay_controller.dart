@@ -171,8 +171,13 @@ class RelayController extends ChangeNotifier {
   bool connected = false;
   bool loggedIn = false;
   bool secure = false;
-  bool peerOnline = false;
   String? status;
+
+  /// Peers currently connected to the relay (from the relay's presence
+  /// snapshot and live online/offline notifications).
+  final Set<String> onlinePeers = {};
+  bool presenceLoaded = false;
+  bool get peerOnline => onlinePeers.contains(peerId);
 
   YSession? _session;
   YSession? _next;
@@ -333,6 +338,8 @@ class RelayController extends ChangeNotifier {
     }
     messages.clear();
     events.clear();
+    onlinePeers.clear();
+    presenceLoaded = false;
     handshakeVerifiedFingerprint = null;
     needsVerification = false;
     fetchingKey = false;
@@ -373,6 +380,8 @@ class RelayController extends ChangeNotifier {
     final wasSecure = secure;
     connected = false;
     loggedIn = false;
+    onlinePeers.clear();
+    presenceLoaded = false;
     _session = null;
     _next = null;
     secure = false;
@@ -396,6 +405,8 @@ class RelayController extends ChangeNotifier {
     final wasSecure = secure;
     connected = false;
     loggedIn = false;
+    onlinePeers.clear();
+    presenceLoaded = false;
     _session = null;
     _next = null;
     secure = false;
@@ -477,9 +488,19 @@ class RelayController extends ChangeNotifier {
           await handleSessionEnd(from, body);
         }
         break;
+      case 'presence':
+        presenceLoaded = true;
+        onlinePeers.clear();
+        if (body is List) {
+          for (final n in body) {
+            if (n is String && n.isNotEmpty && n != myId) onlinePeers.add(n);
+          }
+        }
+        notifyListeners();
+        break;
       case 'online':
+        if (from.isNotEmpty && from != myId) onlinePeers.add(from);
         if (from == peerId && from.isNotEmpty) {
-          peerOnline = true;
           if (contacts[peerId] == null) {
             await _ensurePeerKey();
           } else if (initiator &&
@@ -490,8 +511,31 @@ class RelayController extends ChangeNotifier {
               !awaitingApproval) {
             await _requestConnection();
           }
-          notifyListeners();
         }
+        notifyListeners();
+        break;
+      case 'offline':
+        onlinePeers.remove(from);
+        if (from == peerId) {
+          if (awaitingApproval) {
+            awaitingApproval = false;
+            _pendingRequestId = null;
+            _error('$peerId is not connected to the relay right now.');
+            _emit('PEER_OFFLINE', 'Network',
+                '$peerId is not active on the relay', ok: false,
+                explain:
+                    'The relay reports that the peer is not connected, so no session can be established.');
+            status = '$peerId is not connected to the relay';
+          } else if (secure) {
+            _system('$peerId disconnected from the relay — session may be stale.');
+            _emit('PEER_OFFLINE', 'Network',
+                '$peerId disconnected from the relay', ok: false,
+                explain:
+                    'The end-to-end session keys still exist, but the peer cannot receive packets until it reconnects. End the session to discard the keys.');
+            status = '$peerId is no longer connected to the relay';
+          }
+        }
+        notifyListeners();
         break;
       case 'connreq':
         if (body is Map<String, dynamic>) await _onConnReq(from, body);
@@ -681,6 +725,18 @@ class RelayController extends ChangeNotifier {
     if (identityChangePeer == p) {
       throw Exception(
           'the identity key for $p changed — verify the new fingerprint first');
+    }
+    // Presence is authoritative once the relay's snapshot has arrived.
+    if (presenceLoaded && !onlinePeers.contains(p)) {
+      peerId = p;
+      status = '$p is not connected to the relay right now';
+      _emit('PEER_OFFLINE', 'Network',
+          '$p is not active on the relay', ok: false,
+          explain:
+              'Ask them to launch YapSafe and connect to the relay. A request cannot reach an offline peer.');
+      _system('$p is not connected to the relay right now.');
+      notifyListeners();
+      throw Exception('$p is not connected to the relay right now');
     }
     if (p != peerId) messages.clear();
     peerId = p;
@@ -1290,6 +1346,10 @@ class RelayController extends ChangeNotifier {
   Future<void> sendText(String text) async {
     final s = _session;
     if (s == null || !secure || text.trim().isEmpty) return;
+    if (presenceLoaded && !onlinePeers.contains(peerId)) {
+      _error('cannot send: $peerId is not connected to the relay');
+      return;
+    }
     final sent = await s.encrypt(utf8.encode(text));
     messagesEncrypted++;
     _emit('MESSAGE_ENCRYPTED', 'Messaging',

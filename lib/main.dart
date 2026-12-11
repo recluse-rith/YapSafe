@@ -48,7 +48,8 @@ class _YapSafeAppState extends State<YapSafeApp> {
     setState(() => status = 'Initializing secure workspace');
     // brief brand reveal so the splash doesn't flash for a single frame
     final elapsed = DateTime.now().difference(started);
-    const minReveal = Duration(milliseconds: 650);
+    // Keep the brand splash visible long enough to read the logo.
+    const minReveal = Duration(seconds: 3);
     if (elapsed < minReveal) await Future<void>.delayed(minReveal - elapsed);
     if (mounted) setState(() => ready = true);
   }
@@ -911,6 +912,26 @@ class _ChatViewState extends State<ChatView> {
                 style: TextStyle(fontSize: 10, color: yc.text2)),
           ),
         const SizedBox(height: 18),
+        Text('ACTIVE ON RELAY',
+            style:
+                TextStyle(fontSize: 10, color: yc.text2, letterSpacing: 1)),
+        const SizedBox(height: 6),
+        if (!c.connected)
+          Text('Connect to the relay to see who is active.',
+              style: TextStyle(fontSize: 11, color: yc.text2))
+        else if (c.onlinePeers.isEmpty)
+          Text('Nobody else is connected right now.',
+              style: TextStyle(fontSize: 11, color: yc.text2))
+        else
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final peer in c.onlinePeers)
+                _tag('● $peer', YS.success),
+            ],
+          ),
+        const SizedBox(height: 18),
         Text('TRUSTED CONTACTS',
             style:
                 TextStyle(fontSize: 10, color: yc.text2, letterSpacing: 1)),
@@ -932,9 +953,21 @@ class _ChatViewState extends State<ChatView> {
                 style: TextStyle(color: yc.text, fontSize: 13)),
             subtitle: _mono(fingerprintOf(e.value).split(' ').first,
                 size: 9, color: yc.text2),
-            trailing: (c.peerOnline && c.peerId == e.key)
-                ? const Icon(Icons.circle, size: 8, color: YS.success)
-                : null,
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.circle,
+                  size: 8,
+                  color: c.onlinePeers.contains(e.key)
+                      ? YS.success
+                      : yc.text2),
+              const SizedBox(width: 5),
+              Text(
+                  c.onlinePeers.contains(e.key) ? 'Active' : 'Unavailable',
+                  style: TextStyle(
+                      fontSize: 10,
+                      color: c.onlinePeers.contains(e.key)
+                          ? YS.success
+                          : yc.text2)),
+            ]),
             onTap: () {
               peerCtrl.text = e.key;
               setState(() {});
@@ -974,6 +1007,11 @@ class _ChatViewState extends State<ChatView> {
         if (c.awaitingApproval)
           _banner(context, YS.warning,
               'Waiting for ${c.peerId} to approve the connection…'),
+        if (c.secure && c.presenceLoaded && !c.peerOnline)
+          _banner(context, YS.warning,
+              '${c.peerId} is not connected to the relay',
+              sub:
+                  'Messages cannot be delivered until they reconnect. End the session to discard the current keys.'),
         if (c.sessionEnded && !c.secure && c.sessionEndNotice != null)
           _banner(context, yc.network, 'Session ended',
               sub: c.sessionEndNotice),
@@ -1102,6 +1140,16 @@ class _ChatViewState extends State<ChatView> {
                                   : 'Offline'),
                           style:
                               TextStyle(fontSize: 11, color: yc.text2)),
+                      if (c.connected &&
+                          c.peerId.isNotEmpty &&
+                          c.presenceLoaded)
+                        Text(
+                            c.peerOnline ? '· Active' : '· Unavailable',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: c.peerOnline
+                                    ? YS.success
+                                    : YS.warning)),
                     ],
                   ),
                 ]),

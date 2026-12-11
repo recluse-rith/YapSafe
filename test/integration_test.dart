@@ -129,6 +129,31 @@ void main() {
     await bob.disconnect();
   });
 
+  test('presence shows active peers and unavailable peers', () async {
+    final (alice, bob, aId, bId) = await pair();
+
+    // Bob has never connected: Alice can tell he is unavailable.
+    await alice.connect(server: server);
+    await waitFor(() => alice.loggedIn && alice.presenceLoaded, 'alice presence');
+    expect(alice.onlinePeers.contains(bId), false);
+    await expectLater(alice.requestSession(bId), throwsException);
+    expect(alice.status, contains('not connected'));
+    expect(alice.secure, false);
+
+    // Bob connects: both sides see each other as active.
+    await bob.connect(server: server);
+    await waitFor(() => bob.loggedIn && bob.presenceLoaded, 'bob presence');
+    await waitFor(() => alice.onlinePeers.contains(bId), 'alice sees bob online');
+    expect(bob.onlinePeers.contains(aId), true);
+
+    // Bob leaves: Alice receives the offline presence update.
+    await bob.disconnect();
+    await waitFor(() => !alice.onlinePeers.contains(bId), 'alice sees bob offline');
+    expect(alice.status, isNotNull);
+
+    await alice.disconnect();
+  });
+
   test('automatic request, approval and bidirectional encrypted chat',
       () async {
     final (alice, bob, aId, bId) = await pair();
@@ -326,6 +351,29 @@ void main() {
 
     await alice.disconnect();
     await bob.disconnect();
+  });
+
+  test('sending is blocked while the peer is unavailable', () async {
+    final (alice, bob, aId, bId) = await pair();
+    await establish(alice, bob, bId);
+    expect(alice.peerOnline, true);
+
+    await bob.disconnect();
+    await waitFor(() => !alice.peerOnline, 'alice sees bob offline');
+
+    final before = alice.messagesEncrypted;
+    final chatBefore = alice.messages
+        .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
+        .length;
+    await alice.sendText('cannot be delivered');
+    expect(alice.messagesEncrypted, before);
+    expect(
+        alice.messages
+            .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
+            .length,
+        chatBefore);
+
+    await alice.disconnect();
   });
 
   test('packets from a terminated session are rejected', () async {

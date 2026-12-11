@@ -194,7 +194,7 @@ sections: **Secure Chat**, **Security Lab**, **Settings**.
 
 ### Tests and verification
 
-Flutter: `flutter analyze` clean, `flutter test` 25/25 passing (10 relay integration,
+Flutter: `flutter analyze` clean, `flutter test` 27/27 passing (12 relay integration,
 4 lab, 5 UI, 5 responsive, 1 boot). Go: `go vet` clean, 14/14 crypto tests pass,
 race detector passes. `flutter build macos --debug` succeeds. Details and manual
 verification notes are in `docs/SECURITY_TESTS.md`.
@@ -206,3 +206,9 @@ verification notes are in `docs/SECURITY_TESTS.md`.
 - Removed the About YapSafe panel from Settings.
 - Removed the Dark/Light theme switch; the app uses the single curated dark theme.
   Reduce-motion remains in Appearance.
+- Added relay presence: the relay sends an online snapshot at login, broadcasts
+  `online`/`offline`, and reports undeliverable targets. Secure Chat shows
+  `Active`/`Unavailable` per contact, an "Active on relay" list, a presence line in
+  the chat header, and refuses to request/send to a known-offline peer. Sending is
+  blocked while the peer is unavailable.
+- Startup splash now stays for at least **3 seconds** so the logo is visible.

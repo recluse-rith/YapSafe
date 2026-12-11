@@ -3,9 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yapsafe_app/main.dart';
 
 void main() {
-  testWidgets('app builds the identity setup screen', (tester) async {
+  testWidgets('app boots and renders a MaterialApp', (tester) async {
     await tester.pumpWidget(const YapSafeApp());
-    await tester.pump(const Duration(milliseconds: 100));
+    // advance past the brief brand reveal in the splash boot sequence
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     expect(find.byType(MaterialApp), findsOneWidget);
   });
 }

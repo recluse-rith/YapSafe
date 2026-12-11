@@ -22,15 +22,35 @@ runtime events — never hardcoded.
 - Learn why signatures + trusted fingerprints defeat impersonation and MITM.
 - Run controlled attacks (tamper, replay, MITM) and watch the real client reject them.
 
+## Branding / logo
+
+The application expects the supplied logo at
+`assets/branding/yapsafe_logo.jpg` (registered in `pubspec.yaml`, bundled locally,
+no internet needed). **That file was not present in the repository at build time**, so
+the app renders a clean wordmark/lock fallback instead of substituting an unrelated
+image. Drop the real file at that path and it is used automatically (startup, sidebar,
+settings, About) — no code change required. See `assets/branding/README.txt`.
+
 ## Features
 
-1. **Secure Chat** — normal messaging stays simple.
-2. **Connection Explorer** — live, event-driven timeline of the actual session setup.
-3. **Message Inspector** — per-message seq, nonce, AAD, ciphertext, GCM tag, key direction.
-4. **Security Lab** — drive the relay into `tamper` / `replay` / `mitm` and see real rejections.
-5. **Learn & Verify** — algorithms, threat model, and platform-specific Wireshark steps.
-6. **Security dashboard** — real counters (encrypted/decrypted, replays rejected, auth failures).
-7. **Authenticated connection approval** — a saved contact still must approve each new session.
+Premium six-section desktop experience (left navigation, persistent status):
+
+1. **Secure Chat** — contact list, trusted/online indicators, encrypted conversation,
+   composer locked until a real secure session exists, and an "Inspect Encryption" flow.
+2. **Connection Explorer** — event-driven visualization of the real session setup with
+   **live mode + step-by-step playback** (play/pause/prev/next/restart/speed).
+3. **Message Inspector** — clickable encryption/decryption pipeline (plaintext → UTF-8 →
+   seq/nonce → AAD → AES-256-GCM → ciphertext+tag → transmit → auth/replay → decrypt),
+   with Base64/Hex toggle and Sender/Relay/Receiver perspectives.
+4. **Security Lab** — run tamper/replay/MITM against the local relay and observe real
+   rejections; PASS/FAIL assessment from actual events.
+5. **Network Observatory** — application-layer packet inspector (search, pause, clear,
+   copy) plus a dynamic Wireshark helper (`tcp.port == <configured port>`).
+6. **Settings** — identity/public key (QR), contact management, relay address,
+   dark/light theme, reduce-motion, About.
+
+Plus: dark and light themes, a branded startup screen, and per-screen security
+indicators driven by real runtime events/counters.
 
 ## Supported platforms
 
@@ -138,13 +158,22 @@ Open a second window for the second identity. macOS: another `flutter run`, or
 Type in the composer at the bottom once "secure session" is shown. Tap a bubble →
 **Message Inspector**.
 
-### Connection Explorer / Inspector / Lab / Learn
+### The six sections (left navigation + persistent status)
 
-Use the left navigation rail: **Chat, Explorer, Inspector, Lab, Learn**.
-- Explorer shows real protocol events + the Security dashboard.
-- Inspector shows a message's real encryption lifecycle.
-- Lab toggles relay attack modes (`tamper`, `replay`, `mitm`) and shows real rejections.
-- Learn has algorithms, threat model and Wireshark instructions.
+- **Secure Chat** — pick a peer, Connect, verify fingerprint, approve, chat. Tap a
+  message → **Inspect Encryption**.
+- **Connection Explorer** — real protocol stages; use **Live mode** or the playback
+  controls (play/pause/prev/next/restart/speed) to step through the exact events.
+- **Message Inspector** — the actual encryption lifecycle with Base64/Hex and
+  Sender/Relay/Receiver perspectives.
+- **Security Lab** — run `tamper`, `replay`, `mitm` and watch the real client reject them.
+- **Network Observatory** — application-layer packet list (search/pause/clear/copy) and
+  a Wireshark helper whose filter follows the configured port.
+- **Settings** — identity + QR, contacts, relay address, dark/light theme,
+  reduce-motion, About.
+
+Security indicators (verified, approved, secure, replays rejected, auth failures) are
+shown inside each screen and in the sidebar — driven by real runtime events.
 
 ### Wireshark / packet capture
 

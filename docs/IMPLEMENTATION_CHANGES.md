@@ -57,3 +57,39 @@ tracked in git. **They are treated as compromised.**
   approval, cross-session replay UI) are partially covered by tests/logic but not all
   exposed as one-click UI experiments.
 - The app is not audited and is not production-grade.
+
+## Phase 2 — Premium UI (test branch)
+
+- Rebuilt the UI into a premium six-section desktop shell with a branded startup
+  screen, dark + light themes, and a persistent sidebar status area.
+- Added `lib/ui/theme.dart` (design tokens) and `lib/ui/branding.dart`
+  (logo widget with graceful fallback).
+- **Logo asset missing:** `assets/branding/yapsafe_logo.jpg` was not present in the
+  repo. The asset path is registered in `pubspec.yaml`; the app uses a neutral
+  wordmark/lock fallback (not a fabricated image). Drop the real file in to enable it.
+- Connection Explorer: stage list + Alice/Relay/Bob visualization + detail panel +
+  **live/playback controls** (play/pause/prev/next/restart/speed) driven by real
+  `CryptoEvent`s.
+- Message Inspector: clickable pipeline, Base64/Hex toggle, Sender/Relay/Receiver
+  perspectives; secrets never displayed.
+- Security Lab: run real tamper/replay/MITM against the local relay; PASS/FAIL from
+  actual rejection events.
+- Network Observatory: application-layer packet inspector + dynamic Wireshark filter.
+- Settings: identity/QR, contacts, relay address, theme + reduce-motion, About.
+- Composer stays disabled until the real authenticated session (handshake + key
+  confirmation) is established.
+- Preserved the cryptographic suite and the authenticated connection-approval flow.
+
+### Verified in Phase 2
+
+- `flutter analyze`: 0 errors/warnings (only style infos).
+- `flutter test`: widget + 3 integration tests PASS.
+- `flutter build macos --debug`: PASS.
+- App smoke-launched (Dart VM service up, no runtime exceptions in log).
+
+### Still unverified / pending
+
+- Windows/Linux builds (no toolchain here).
+- Go CLI approval interop (base handshake interop demonstrated).
+- Visual inspection was limited to build/run in this headless environment; no
+  screenshots captured here.

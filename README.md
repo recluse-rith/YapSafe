@@ -129,17 +129,42 @@ go run ./cmd/server -addr :7001
 Port **7001** (macOS AirPlay owns 7000). Use a fresh key-pin file with
 `-users demo-users.json` if a name is already pinned to another key.
 
-### 2. Flutter app (Terminal 2 and 3)
+### 2. Flutter app — run two independent identities (Alice + Bob)
+
+The app supports **explicit profile selection** via the `YAPSAFE_PROFILE`
+environment variable, so two instances get independent identities without rebuilding.
+
+**First time only:** build once and create both identities in the app (in one window:
+generate `alice`, then *Settings → Switch identity* → generate `bob`). After that,
+both profiles persist and the launcher scripts select them automatically.
+
+macOS helper scripts (after `flutter build macos --debug`):
 
 ```bash
-cd .
-flutter run -d macos       # macOS
-# flutter run -d windows   # Windows
-# flutter run -d linux     # Linux
+# optional convenience relay launcher (port 7001)
+./scripts/run_relay.sh
+
+# Terminal A: Alice           Terminal B: Bob
+./scripts/run_alice.sh          ./scripts/run_bob.sh
+# or launch both at once:
+./scripts/run_both.sh
 ```
 
-Open a second window for the second identity. macOS: another `flutter run`, or
-`open -n build/macos/Build/Products/Debug/yapsafe_app.app`.
+Prefer to launch manually? Use the same env var, or `open -n` and pick the profile:
+
+```bash
+YAPSAFE_PROFILE=alice build/macos/Build/Products/Debug/yapsafe_app.app/Contents/MacOS/yapsafe_app &
+YAPSAFE_PROFILE=bob   build/macos/Build/Products/Debug/yapsafe_app.app/Contents/MacOS/yapsafe_app &
+# alternative (then choose the profile in the startup picker):
+open -n build/macos/Build/Products/Debug/yapsafe_app.app
+```
+
+Profiles are isolated: identities live in one keyed store but **keys are per-profile**,
+and contacts/verified-fingerprints are stored in per-profile files
+(`contacts_<id>.json`, `verified_<id>.json`). Both instances connect to the same relay.
+
+On other OSes use `flutter run -d windows|linux`; set `YAPSAFE_PROFILE=alice`/`bob`
+in the environment (or pick the profile at startup) for the second instance.
 
 ### 3. Establish an approved secure session
 
@@ -208,6 +233,13 @@ cd .. && flutter analyze && flutter test
 `test/integration_test.dart` builds and starts the Go relay and proves: verify →
 approve → handshake → bidirectional chat; rejected approval never establishes a
 session; tampered and replayed ciphertext are rejected.
+
+`test/responsive_test.dart` pumps the full UI and every section at **800×600,
+1024×768, 1280×800, 1440×900 and 1920×1080**, failing if **any** RenderFlex
+overflow (or other layout exception) occurs. The layout adapts with `LayoutBuilder`
+breakpoints: the sidebar collapses to an icon rail under 1100px wide, secondary
+panels collapse into sheets, multi-column views stack, and long cryptographic
+values scroll inside their own containers.
 
 ## Troubleshooting
 

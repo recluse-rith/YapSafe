@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,6 +36,13 @@ class _YapSafeAppState extends State<YapSafeApp> {
     final started = DateTime.now();
     setState(() => status = 'Loading local identity');
     await c.init();
+    // Explicit profile selection for running independent instances on one PC.
+    final profile = Platform.environment['YAPSAFE_PROFILE']?.trim();
+    if (profile != null &&
+        profile.isNotEmpty &&
+        c.storedIdentities.containsKey(profile)) {
+      await c.selectIdentity(profile);
+    }
     setState(() => status = 'Preparing cryptographic engine');
     await Future<void>.delayed(Duration.zero);
     setState(() => status = 'Initializing secure workspace');
@@ -131,7 +139,9 @@ class _IdentityGateState extends State<_IdentityGate> {
     final yc = context.yc;
     return Scaffold(
       body: Center(
-        child: ConstrainedBox(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
           child: Card(
             child: Padding(
@@ -200,6 +210,7 @@ class _IdentityGateState extends State<_IdentityGate> {
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -260,7 +271,10 @@ class _MainShellState extends State<MainShell> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: const Text('Incoming connection request'),
-        content: Column(
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -291,6 +305,8 @@ class _MainShellState extends State<MainShell> {
                 style: TextStyle(fontSize: 12, color: yc.text2)),
           ],
         ),
+          ),
+        ),
         actions: [
           TextButton(
               onPressed: () {
@@ -314,17 +330,21 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     final yc = context.yc;
     return Scaffold(
-      body: Row(
-        children: [
-          _Sidebar(
-            c: c,
-            section: _section,
-            onSelect: (i) => setState(() => _section = i),
-          ),
-          VerticalDivider(width: 1, color: yc.border),
-          Expanded(child: _body()),
-        ],
-      ),
+      body: LayoutBuilder(builder: (context, box) {
+        final compact = box.maxWidth < 1100;
+        return Row(
+          children: [
+            _Sidebar(
+              c: c,
+              section: _section,
+              compact: compact,
+              onSelect: (i) => setState(() => _section = i),
+            ),
+            VerticalDivider(width: 1, color: yc.border),
+            Expanded(child: _body()),
+          ],
+        );
+      }),
     );
   }
 
@@ -365,10 +385,14 @@ class _MainShellState extends State<MainShell> {
 // ---------------------------------------------------------------------------
 class _Sidebar extends StatelessWidget {
   const _Sidebar(
-      {required this.c, required this.section, required this.onSelect});
+      {required this.c,
+      required this.section,
+      required this.onSelect,
+      this.compact = false});
   final RelayController c;
   final int section;
   final ValueChanged<int> onSelect;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -382,40 +406,78 @@ class _Sidebar extends StatelessWidget {
       (Icons.settings_outlined, Icons.settings, 'Settings'),
     ];
     return Container(
-      width: 250,
+      width: compact ? 76 : 250,
       color: yc.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
-            child: Row(children: [
-              const BrandMark(size: 30),
-              const SizedBox(width: 10),
-              Text('YapSafe',
-                  style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: yc.text)),
-            ]),
+            padding: EdgeInsets.fromLTRB(compact ? 0 : 16, 18, compact ? 0 : 16, 10),
+            child: compact
+                ? const Center(child: BrandMark(size: 30))
+                : Row(children: [
+                    const BrandMark(size: 30),
+                    const SizedBox(width: 10),
+                    Text('YapSafe',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: yc.text)),
+                  ]),
           ),
           Divider(color: yc.border),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 8, vertical: 8),
               children: [
                 for (var i = 0; i < items.length; i++)
-                  _NavItem(
-                    icon: section == i ? items[i].$2 : items[i].$1,
-                    label: items[i].$3,
-                    selected: section == i,
-                    onTap: () => onSelect(i),
-                  ),
+                  compact
+                      ? Tooltip(
+                          message: items[i].$3,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Material(
+                              color: section == i
+                                  ? yc.primary.withValues(alpha: 0.12)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => onSelect(i),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  child: Icon(
+                                      section == i ? items[i].$2 : items[i].$1,
+                                      size: 20,
+                                      color: section == i ? yc.primary : yc.text2),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : _NavItem(
+                          icon: section == i ? items[i].$2 : items[i].$1,
+                          label: items[i].$3,
+                          selected: section == i,
+                          onTap: () => onSelect(i),
+                        ),
               ],
             ),
           ),
           Divider(color: yc.border),
-          _SidebarStatus(c: c),
+          if (compact)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(children: [
+                Icon(c.secure ? Icons.lock : Icons.lock_open,
+                    size: 15, color: c.secure ? YS.success : YS.warning),
+                const SizedBox(height: 6),
+                Icon(c.connected ? Icons.cloud_done : Icons.cloud_off,
+                    size: 15, color: c.connected ? YS.success : yc.text2),
+              ]),
+            )
+          else
+            _SidebarStatus(c: c),
         ],
       ),
     );
@@ -522,6 +584,13 @@ Widget _mono(String s, {double size = 12, Color? color}) => SelectableText(s,
     style: TextStyle(
         fontFamily: 'monospace', fontSize: size, color: color));
 
+/// Long cryptographic values must never overflow: they scroll inside their box.
+Widget _monoScroll(String s, {double size = 11, Color? color}) =>
+    SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: _mono(s, size: size, color: color),
+    );
+
 Widget _tag(String label, Color color) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -535,6 +604,132 @@ Widget _tag(String label, Color color) => Container(
 // ---------------------------------------------------------------------------
 // Secure Chat
 // ---------------------------------------------------------------------------
+/// Pre-chat transcript of the real, per-session public credentials exchanged
+/// during connection setup. Secrets are masked as ***** and never shown.
+class _TranscriptPanel extends StatelessWidget {
+  const _TranscriptPanel({required this.c});
+  final RelayController c;
+
+  static const _types = {
+    'RELAY_LOGGED_IN',
+    'PEER_KEY_FETCHED',
+    'PEER_IDENTITY_VERIFIED',
+    'CONNECTION_REQUEST_SENT',
+    'CONNECTION_REQUEST_RECEIVED',
+    'CONNECTION_APPROVED',
+    'EPHEMERAL_KEY_GENERATED',
+    'HANDSHAKE_SENT',
+    'HANDSHAKE_RECEIVED',
+    'SIGNATURE_VERIFIED',
+    'SHARED_SECRET_COMPUTED',
+    'SESSION_KEYS_DERIVED',
+    'SESSION_ESTABLISHED',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final yc = context.yc;
+    final hasChat = c.messages
+        .any((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs);
+    if (c.events.isEmpty || (c.secure && hasChat)) {
+      return const SizedBox.shrink();
+    }
+    final evs = c.events.where((e) => _types.contains(e.type)).toList();
+    if (evs.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      child: Container(
+        height: 178,
+        decoration: BoxDecoration(
+          color: yc.elevated,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: yc.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+              child: Row(children: [
+                Icon(Icons.key, size: 14, color: yc.crypt),
+                const SizedBox(width: 8),
+                Text('Connection transcript · public data',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: yc.text)),
+                const Spacer(),
+                _tag('unique to this session', yc.crypt),
+              ]),
+            ),
+            Divider(color: yc.border, height: 1),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                children: [
+                  for (final e in evs) _entry(yc, e),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _entry(YColor yc, CryptoEvent e) {
+    final label = e.type.replaceAll('_', ' ');
+    final rows = <Widget>[];
+    for (final kv in e.data.entries) {
+      rows.add(Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+              width: 92,
+              child: Text(kv.key,
+                  style: TextStyle(fontSize: 10, color: yc.text2))),
+          Expanded(child: _monoScroll('${kv.value}', size: 10, color: yc.text)),
+        ]),
+      ));
+    }
+    if (e.type == 'SHARED_SECRET_COMPUTED') {
+      rows.add(_masked(yc, 'shared secret', '*****  (never transmitted)'));
+    }
+    if (e.type == 'SESSION_KEYS_DERIVED') {
+      rows.add(_masked(yc, 'key A→B', '*****'));
+      rows.add(_masked(yc, 'key B→A', '*****'));
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.chevron_right, size: 12, color: yc.crypt),
+          const SizedBox(width: 2),
+          Flexible(
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 10,
+                    letterSpacing: 0.5,
+                    color: yc.crypt,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ]),
+        ...rows,
+      ]),
+    );
+  }
+
+  Widget _masked(YColor yc, String k, String v) => Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Row(children: [
+          SizedBox(
+              width: 92,
+              child: Text(k, style: TextStyle(fontSize: 10, color: yc.text2))),
+          Text(v, style: TextStyle(fontSize: 10, color: YS.warning)),
+        ]),
+      );
+}
+
 class ChatView extends StatefulWidget {
   const ChatView({
     super.key,
@@ -601,16 +796,62 @@ class _ChatViewState extends State<ChatView> {
   @override
   Widget build(BuildContext context) {
     final yc = context.yc;
-    return Row(
-      children: [
-        SizedBox(width: 270, child: _contactsPanel(context, yc)),
-        VerticalDivider(width: 1, color: yc.border),
-        Expanded(child: _conversation(context, yc)),
-        if (showRight) ...[
-          VerticalDivider(width: 1, color: yc.border),
-          SizedBox(width: 290, child: _sessionPanel(context, yc)),
+    return LayoutBuilder(builder: (context, box) {
+      final w = box.maxWidth;
+      final showContactsPanel = w >= 900;
+      final showRightPanel = w >= 1200 && showRight;
+      return Row(
+        children: [
+          if (showContactsPanel) ...[
+            SizedBox(
+                width: w >= 1500 ? 300 : 250,
+                child: _contactsPanel(context, yc)),
+            VerticalDivider(width: 1, color: yc.border),
+          ],
+          Expanded(
+            child: _conversation(
+              context,
+              yc,
+              onContacts: showContactsPanel
+                  ? null
+                  : () => _sheet(
+                      context, 'Contacts', _contactsPanel(context, yc)),
+              onSession: showRightPanel
+                  ? null
+                  : () =>
+                      _sheet(context, 'Session', _sessionPanel(context, yc)),
+            ),
+          ),
+          if (showRightPanel) ...[
+            VerticalDivider(width: 1, color: yc.border),
+            SizedBox(width: 300, child: _sessionPanel(context, yc)),
+          ],
         ],
-      ],
+      );
+    });
+  }
+
+  void _sheet(BuildContext context, String title, Widget child) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.7,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(title,
+                      style: const TextStyle(fontWeight: FontWeight.bold))),
+            ),
+            const SizedBox(height: 8),
+            Expanded(child: child),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -680,10 +921,11 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  Widget _conversation(BuildContext context, YColor yc) {
+  Widget _conversation(BuildContext context, YColor yc,
+      {VoidCallback? onContacts, VoidCallback? onSession}) {
     return Column(
       children: [
-        _chatHeader(context, yc),
+        _chatHeader(context, yc, onContacts: onContacts, onSession: onSession),
         Divider(color: yc.border),
         if (c.attackMode.isNotEmpty)
           _banner(context, YS.error, 'Relay ATTACK MODE: ${c.attackMode}',
@@ -703,6 +945,7 @@ class _ChatViewState extends State<ChatView> {
         if (c.approved && !c.secure)
           _banner(context, YS.success,
               'Approved — establishing secure session…'),
+        _TranscriptPanel(c: c),
         Expanded(
           child: c.messages.isEmpty
               ? Center(
@@ -733,65 +976,103 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  Widget _chatHeader(BuildContext context, YColor yc) {
+  Widget _chatHeader(BuildContext context, YColor yc,
+      {VoidCallback? onContacts, VoidCallback? onSession}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Column(
         children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: yc.elevated,
-            child: Text(
-                c.peerId.isEmpty ? '?' : c.peerId[0].toUpperCase(),
-                style: TextStyle(color: yc.primary, fontWeight: FontWeight.bold)),
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 16,
+                backgroundColor: yc.elevated,
+                child: Text(
+                    c.peerId.isEmpty ? '?' : c.peerId[0].toUpperCase(),
+                    style: TextStyle(
+                        color: yc.primary, fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          c.peerId.isEmpty
+                              ? 'No peer selected'
+                              : c.peerId,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: yc.text)),
+                      const SizedBox(height: 2),
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _statusDot(c.secure, yc),
+                          Text(
+                              c.secure
+                                  ? 'Secure · AES-256-GCM'
+                                  : (c.connected
+                                      ? 'Connected · no session'
+                                      : 'Offline'),
+                              style: TextStyle(
+                                  fontSize: 11, color: yc.text2)),
+                        ],
+                      ),
+                    ]),
+              ),
+              if (onContacts != null)
+                IconButton(
+                    tooltip: 'Contacts',
+                    onPressed: onContacts,
+                    icon: Icon(Icons.people_outline,
+                        size: 18, color: yc.text2)),
+              if (onSession != null)
+                IconButton(
+                    tooltip: 'Session details',
+                    onPressed: onSession,
+                    icon: Icon(Icons.view_sidebar_outlined,
+                        size: 18, color: yc.text2))
+              else
+                IconButton(
+                    tooltip: 'Toggle session panel',
+                    onPressed: () => setState(() => showRight = !showRight),
+                    icon: Icon(
+                        showRight
+                            ? Icons.view_sidebar
+                            : Icons.view_sidebar_outlined,
+                        size: 18,
+                        color: yc.text2)),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(c.peerId.isEmpty ? 'No peer selected' : c.peerId,
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: yc.text)),
-              const SizedBox(height: 2),
-              Row(children: [
-                _statusDot(c.secure, yc),
-                const SizedBox(width: 6),
-                Text(
-                    c.secure
-                        ? 'Secure · AES-256-GCM'
-                        : (c.connected ? 'Connected · no session' : 'Offline'),
-                    style: TextStyle(fontSize: 11, color: yc.text2)),
-              ]),
-            ]),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: serverCtrl,
+                  enabled: !c.connected,
+                  decoration: const InputDecoration(
+                      labelText: 'Relay host:port', isDense: true),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (c.connected)
+                OutlinedButton.icon(
+                    onPressed: c.disconnect,
+                    icon: const Icon(Icons.link_off, size: 16),
+                    label: const Text('Disconnect'))
+              else
+                FilledButton.icon(
+                    onPressed: _connect,
+                    icon: const Icon(Icons.link, size: 16),
+                    label: const Text('Connect')),
+            ],
           ),
-          IconButton(
-            tooltip: 'Session panel',
-            onPressed: () => setState(() => showRight = !showRight),
-            icon: Icon(showRight ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                size: 18, color: yc.text2),
-          ),
-          const SizedBox(width: 4),
-          SizedBox(
-            width: 190,
-            child: TextField(
-              controller: serverCtrl,
-              enabled: !c.connected,
-              decoration:
-                  const InputDecoration(labelText: 'Relay host:port', isDense: true),
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (c.connected)
-            OutlinedButton.icon(
-                onPressed: c.disconnect,
-                icon: const Icon(Icons.link_off, size: 16),
-                label: const Text('Disconnect'))
-          else
-            FilledButton.icon(
-                onPressed: _connect,
-                icon: const Icon(Icons.link, size: 16),
-                label: const Text('Connect')),
         ],
       ),
     );
@@ -1150,25 +1431,46 @@ class _ExplorerViewState extends State<ExplorerView> {
     final yc = context.yc;
     final sel = (_cursor >= 0 && _cursor < _stages.length) ? _stages[_cursor] : null;
     final selEvent = sel == null ? null : _eventFor(sel);
-    return Column(
-      children: [
-        _header(yc),
-        Divider(color: yc.border),
-        Expanded(
-          child: Row(
-            children: [
-              SizedBox(width: 250, child: _stageList(yc)),
-              VerticalDivider(width: 1, color: yc.border),
-              Expanded(child: _visualization(yc, sel)),
-              VerticalDivider(width: 1, color: yc.border),
-              SizedBox(width: 320, child: _details(yc, sel, selEvent)),
-            ],
+    return LayoutBuilder(builder: (context, box) {
+      final w = box.maxWidth;
+      final wide = w >= 1100;
+      return Column(
+        children: [
+          _header(yc),
+          Divider(color: yc.border),
+          Expanded(
+            child: wide
+                ? Row(
+                    children: [
+                      SizedBox(width: 250, child: _stageList(yc)),
+                      VerticalDivider(width: 1, color: yc.border),
+                      Expanded(child: _visualization(yc, sel)),
+                      VerticalDivider(width: 1, color: yc.border),
+                      SizedBox(width: 320, child: _details(yc, sel, selEvent)),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            SizedBox(width: w >= 820 ? 220 : 150, child: _stageList(yc)),
+                            VerticalDivider(width: 1, color: yc.border),
+                            Expanded(child: _visualization(yc, sel)),
+                          ],
+                        ),
+                      ),
+                      Divider(color: yc.border),
+                      SizedBox(
+                          height: 190, child: _details(yc, sel, selEvent)),
+                    ],
+                  ),
           ),
-        ),
-        Divider(color: yc.border),
-        _controls(yc),
-      ],
-    );
+          Divider(color: yc.border),
+          _controls(yc),
+        ],
+      );
+    });
   }
 
   Widget _header(YColor yc) => Padding(
@@ -1365,8 +1667,10 @@ class _ExplorerViewState extends State<ExplorerView> {
   Widget _controls(YColor yc) {
     final max = _completedCount() - 1;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(children: [
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
         IconButton(
             tooltip: 'Live',
             onPressed: () => setState(() {
@@ -1405,10 +1709,11 @@ class _ExplorerViewState extends State<ExplorerView> {
           ],
           onChanged: (v) => setState(() => _speed = v ?? 1.0),
         ),
-        const Spacer(),
+        const SizedBox(width: 20),
         Text('stage ${_cursor + 1} / ${_stages.length}',
             style: TextStyle(fontSize: 11, color: yc.text2)),
-      ]),
+        ]),
+      ),
     );
   }
 }
@@ -1468,13 +1773,53 @@ class _InspectorViewState extends State<InspectorView> {
   Widget build(BuildContext context) {
     final yc = context.yc;
     final inspected = c.messages.where((m) => m.inspector != null).toList();
-    return Row(
-      children: [
-        SizedBox(width: 260, child: _list(yc, inspected)),
-        VerticalDivider(width: 1, color: yc.border),
-        Expanded(child: _sel == null ? _empty(yc) : _detail(yc, _sel!)),
-      ],
-    );
+    return LayoutBuilder(builder: (context, box) {
+      final narrow = box.maxWidth < 900;
+      if (narrow) {
+        _sel ??= inspected.isEmpty ? null : inspected.last;
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+              child: Row(children: [
+                Icon(Icons.manage_search, size: 18, color: yc.primary),
+                const SizedBox(width: 8),
+                Text('Message Inspector',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: yc.text)),
+                const Spacer(),
+                DropdownButton<int>(
+                  value: _sel == null ? null : inspected.indexOf(_sel!),
+                  hint: const Text('select'),
+                  underline: const SizedBox.shrink(),
+                  items: [
+                    for (var i = 0; i < inspected.length; i++)
+                      DropdownMenuItem(
+                          value: i,
+                          child: Text(
+                              'seq ${inspected[i].inspector!.seq} · ${inspected[i].text}',
+                              overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (i) => setState(
+                      () => _sel = i == null ? null : inspected[i]),
+                ),
+              ]),
+            ),
+            Divider(color: yc.border),
+            Expanded(child: _sel == null ? _empty(yc) : _detail(yc, _sel!)),
+          ],
+        );
+      }
+      return Row(
+        children: [
+          SizedBox(width: 260, child: _list(yc, inspected)),
+          VerticalDivider(width: 1, color: yc.border),
+          Expanded(child: _sel == null ? _empty(yc) : _detail(yc, _sel!)),
+        ],
+      );
+    });
   }
 
   Widget _list(YColor yc, List<ChatMessage> msgs) {
@@ -1484,9 +1829,13 @@ class _InspectorViewState extends State<InspectorView> {
         child: Row(children: [
           Icon(Icons.manage_search, size: 18, color: yc.primary),
           const SizedBox(width: 8),
-          Text('Message Inspector',
-              style: TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.bold, color: yc.text)),
+          Flexible(
+            child: Text('Message Inspector',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.bold, color: yc.text)),
+          ),
         ]),
       ),
       Divider(color: yc.border),
@@ -1611,7 +1960,7 @@ class _InspectorViewState extends State<InspectorView> {
             width: 190,
             child: Text(label,
                 style: TextStyle(fontSize: 12, color: yc.text2))),
-        Expanded(child: _mono(value, size: 11, color: yc.text)),
+        Expanded(child: _monoScroll(value, size: 11, color: yc.text)),
       ]),
     );
   }
@@ -1655,15 +2004,17 @@ class _InspectorViewState extends State<InspectorView> {
                     width: 150,
                     child: Text(r.$1,
                         style: TextStyle(fontSize: 11, color: yc.text2))),
-                Expanded(child: _mono(r.$2, size: 11, color: yc.text)),
+                Expanded(child: _monoScroll(r.$2, size: 11, color: yc.text)),
               ]),
             )),
       ],
     ));
   }
 
-  String previewLength(List<int> b) =>
-      b.map((x) => x.toRadixString(16).padLeft(2, '0')).join().substring(0, 16) + '…';
+  String previewLength(List<int> b) {
+    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+    return h.length > 16 ? '${h.substring(0, 16)}…' : h;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1857,50 +2208,84 @@ class _ObservatoryViewState extends State<ObservatoryView> {
       if (_query.isEmpty) return true;
       return p.raw.toLowerCase().contains(_query.toLowerCase());
     }).toList();
-    return Row(
-      children: [
-        Expanded(child: _main(yc, filtered)),
-        VerticalDivider(width: 1, color: yc.border),
-        SizedBox(width: 300, child: _wireshark(yc)),
-      ],
+    return LayoutBuilder(builder: (ctx, box) {
+      final wide = box.maxWidth >= 1000;
+      return Row(
+        children: [
+          Expanded(child: _main(yc, filtered, wiresharkButton: !wide)),
+          if (wide) ...[
+            VerticalDivider(width: 1, color: yc.border),
+            SizedBox(width: 300, child: _wireshark(yc)),
+          ],
+        ],
+      );
+    });
+  }
+
+  void _openWireshark(YColor yc) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.8,
+          child: _wireshark(yc),
+        ),
+      ),
     );
   }
 
-  Widget _main(YColor yc, List<_Packet> filtered) {
+  Widget _main(YColor yc, List<_Packet> filtered,
+      {required bool wiresharkButton}) {
     return Column(children: [
       Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(children: [
-          Icon(Icons.radar, size: 18, color: yc.primary),
-          const SizedBox(width: 10),
-          Text('Network Observatory',
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.bold, color: yc.text)),
-          const SizedBox(width: 10),
-          _tag('application layer', yc.network),
-          const Spacer(),
-          SizedBox(
-            width: 220,
-            child: TextField(
-              onChanged: (v) => setState(() => _query = v),
-              decoration: const InputDecoration(
-                  hintText: 'Search packets…',
-                  prefixIcon: Icon(Icons.search, size: 16)),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+        child: Column(children: [
+          Row(children: [
+            Icon(Icons.radar, size: 18, color: yc.primary),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text('Network Observatory',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: yc.text)),
             ),
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-              tooltip: _paused ? 'Resume' : 'Pause',
-              onPressed: () => setState(() => _paused = !_paused),
-              icon: Icon(_paused ? Icons.play_arrow : Icons.pause,
-                  color: yc.text2)),
-          IconButton(
-              tooltip: 'Clear shown history',
-              onPressed: () => setState(() {
-                    _packets = [];
-                    _seen = c.wireLog.length;
-                  }),
-              icon: Icon(Icons.clear_all, color: yc.text2)),
+            const SizedBox(width: 8),
+            _tag('app layer', yc.network),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                onChanged: (v) => setState(() => _query = v),
+                decoration: const InputDecoration(
+                    hintText: 'Search packets…',
+                    prefixIcon: Icon(Icons.search, size: 16)),
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+                tooltip: _paused ? 'Resume' : 'Pause',
+                onPressed: () => setState(() => _paused = !_paused),
+                icon: Icon(_paused ? Icons.play_arrow : Icons.pause,
+                    color: yc.text2)),
+            IconButton(
+                tooltip: 'Clear shown history',
+                onPressed: () => setState(() {
+                      _packets = [];
+                      _seen = c.wireLog.length;
+                    }),
+                icon: Icon(Icons.clear_all, color: yc.text2)),
+            if (wiresharkButton)
+              IconButton(
+                  tooltip: 'Wireshark helper',
+                  onPressed: () => _openWireshark(yc),
+                  icon: Icon(Icons.wifi_tethering, color: yc.network)),
+          ]),
         ]),
       ),
       Divider(color: yc.border),
@@ -1931,7 +2316,7 @@ class _ObservatoryViewState extends State<ObservatoryView> {
                           const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       expandedCrossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _mono(p.raw, size: 10, color: yc.text2),
+                        _monoScroll(p.raw, size: 10, color: yc.text2),
                         const SizedBox(height: 8),
                         Row(children: [
                           TextButton.icon(
@@ -1997,7 +2382,7 @@ class _ObservatoryViewState extends State<ObservatoryView> {
         ),
         const SizedBox(height: 10),
         Text('Capture command', style: TextStyle(fontSize: 11, color: yc.text2)),
-        _mono(cmd, size: 11, color: yc.text),
+        _monoScroll(cmd, size: 11, color: yc.text),
         const SizedBox(height: 14),
         Text(
             'What observers still see: IPs, ports, packet sizes, timing, public handshake data and encrypted payloads. '
@@ -2080,7 +2465,7 @@ class _SettingsViewState extends State<SettingsView> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Public key',
                       style: TextStyle(fontSize: 11, color: yc.text2)),
-                  _mono(b64(c.identity?.publicKey ?? const []),
+                  _monoScroll(b64(c.identity?.publicKey ?? const []),
                       size: 10, color: yc.text),
                 ]),
               ),

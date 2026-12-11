@@ -93,3 +93,52 @@ tracked in git. **They are treated as compromised.**
 - Go CLI approval interop (base handshake interop demonstrated).
 - Visual inspection was limited to build/run in this headless environment; no
   screenshots captured here.
+
+## Phase 3 — Responsive layout + multi-instance
+
+### Responsive fixes (audited all screens)
+- Root cause of runtime overflows: fixed-width multi-column `Row`s and a
+  non-shrinkable title in the Message Inspector list header.
+- Added `LayoutBuilder` breakpoints:
+  - Sidebar collapses to an **icon-only rail** below 1100px window width.
+  - Chat: side panels become **bottom-sheet overlays** on narrow widths (no fixed
+    270/300px columns competing for space); the header is split into two rows and
+    the relay field is `Expanded`.
+  - Connection Explorer: three columns become **stacked** (details panel moves below)
+    below 1100px; playback controls scroll horizontally.
+  - Message Inspector: side list becomes a **dropdown selector** below 900px.
+  - Network Observatory: Wireshark panel becomes a **modal sheet** below 1000px; the
+    header wraps into two rows.
+- Long cryptographic values (keys, nonces, ciphertext, signatures, packet JSON) render
+  inside horizontally scrolling containers, not overflow.
+- Dialogs (connection request, identity gate) are scrollable and width-bounded.
+- No clipping used to hide overflow.
+
+### Multi-instance support
+- `YAPSAFE_PROFILE` env var selects a saved identity at startup (explicit profile
+  selection). Added `scripts/run_alice.sh`, `run_bob.sh`, `run_both.sh`,
+  `run_relay.sh`.
+- Profiles are isolated: per-profile contacts (`contacts_<id>.json`) and verified
+  fingerprints (`verified_<id>.json`); identities are keyed in a shared store but each
+  profile has its own key. Running two instances does not share private keys.
+
+### Pre-chat transcript
+- Added a real, non-generic "Connection transcript · public data" panel showing the
+  actual per-session public credentials (peer public key, fingerprint, request id,
+  signatures, ephemeral public key) and masked secrets (`shared secret: *****`,
+  `key A→B/B→A: *****`). Not shown once the secure chat is under way.
+
+### Verified
+- `flutter analyze`: 0 errors / 0 warnings.
+- `flutter test`: **9/9 PASS** (widget + 3 integration + 5 responsive at
+  800×600/1024×768/1280×800/1440×900/1920×1080).
+- `flutter build macos --debug`: PASS.
+- **Runtime multi-instance**: launched `alice` and `bob` simultaneously via the
+  scripts against a live relay; both ran concurrently with **no RenderFlex/exception
+  logs**. (GUI click-through of the full chat flow is covered by the controller
+  integration tests; automated visual screenshot capture is not available headless.)
+
+### Logo
+- `assets/branding/yapsafe_logo.jpg` still not present on disk; the supplied image was
+  only provided inline in chat and cannot be written to disk by the tool. The app
+  keeps the graceful wordmark fallback; dropping the file in enables it everywhere.

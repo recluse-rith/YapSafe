@@ -401,7 +401,10 @@ class RelayController extends ChangeNotifier {
           _system('fetched $peerId public key from the relay (trust on first use)');
           _emit('PEER_KEY_FETCHED', 'Identity',
               'Fetched $peerId public key from relay',
-              data: {'fingerprint': fingerprintOf(contacts[peerId]!)},
+              data: {
+                'public_key': b64(contacts[peerId]!),
+                'fingerprint': fingerprintOf(contacts[peerId]!),
+              },
               explain: 'Keys come from the relay on first contact (TOFU). Verify the fingerprint before trusting it.');
           await _afterKeyReady();
         }
@@ -540,7 +543,7 @@ class RelayController extends ChangeNotifier {
     });
     _emit('CONNECTION_REQUEST_SENT', 'Approval',
         'Sent an authenticated connection request to $peerId',
-        data: {'request_id': ridHex},
+        data: {'request_id': ridHex, 'signature': b64(sig)},
         explain:
             'The request is signed with your Ed25519 key, so the relay cannot forge who is asking.');
     status = 'waiting for $peerId to approve the connection';
@@ -627,7 +630,7 @@ class RelayController extends ChangeNotifier {
     _emit('CONNECTION_APPROVED', 'Approval',
         'You approved the connection with ${req.from}',
         ok: true,
-        data: {'request_id': req.requestId},
+        data: {'request_id': req.requestId, 'signature': b64(sig)},
         explain:
             'Your signed approval is bound to this request id, so the relay cannot forge or replay it.');
     status = 'approved — waiting for $peerId to start the handshake';
@@ -704,7 +707,8 @@ class RelayController extends ChangeNotifier {
         explain:
             'Signing the ephemeral key binds this session to your long-term identity.');
     _send({'type': 'hello', 'to': peerId, 'body': hello.toJson()});
-    _emit('HANDSHAKE_SENT', 'Handshake', 'Sent signed handshake to $peerId');
+    _emit('HANDSHAKE_SENT', 'Handshake', 'Sent signed handshake to $peerId',
+        data: {'eph_pub': b64(hello.ephPub), 'signature': b64(hello.sig)});
     notifyListeners();
   }
 

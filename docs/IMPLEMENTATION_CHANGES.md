@@ -194,8 +194,8 @@ sections: **Secure Chat**, **Security Lab**, **Settings**.
 
 ### Tests and verification
 
-Flutter: `flutter analyze` clean, `flutter test` 27/27 passing (12 relay integration,
-4 lab, 5 UI, 5 responsive, 1 boot). Go: `go vet` clean, 14/14 crypto tests pass,
+Flutter: `flutter analyze` clean, `flutter test` 28/28 passing (12 relay integration,
+4 lab, 6 UI, 5 responsive, 1 boot). Go: `go vet` clean, 14/14 crypto tests pass,
 race detector passes. `flutter build macos --debug` succeeds. Details and manual
 verification notes are in `docs/SECURITY_TESTS.md`.
 
@@ -212,6 +212,13 @@ verification notes are in `docs/SECURITY_TESTS.md`.
   the chat header, and refuses to request/send to a known-offline peer. Sending is
   blocked while the peer is unavailable.
 - Startup splash now stays for at least **3 seconds** so the logo is visible.
+- **No handshake replay on navigation**: sections are kept alive in an
+  `IndexedStack`, so returning to Secure Chat keeps the finished connection log
+  and the conversation instead of replaying the handshake.
+- **Unavailable peers wait quietly**: requesting an offline peer no longer throws
+  or shows a popup/snackbar. Secure Chat shows an `Unavailable` status next to the
+  name and a yellow "waiting to come online" banner; the request resumes
+  automatically when the peer connects.
 
 ## V3.2 Cross-platform packaging
 

@@ -136,15 +136,20 @@ void main() {
     await alice.connect(server: server);
     await waitFor(() => alice.loggedIn && alice.presenceLoaded, 'alice presence');
     expect(alice.onlinePeers.contains(bId), false);
-    await expectLater(alice.requestSession(bId), throwsException);
-    expect(alice.status, contains('not connected'));
+    await alice.requestSession(bId);
+    expect(alice.status, contains('waiting'));
+    expect(alice.waitingForPeerOnline, true);
     expect(alice.secure, false);
 
-    // Bob connects: both sides see each other as active.
+    // Bob connects: both sides see each other as active and Alice's pending
+    // request resumes automatically (no exception/popup was raised).
     await bob.connect(server: server);
     await waitFor(() => bob.loggedIn && bob.presenceLoaded, 'bob presence');
     await waitFor(() => alice.onlinePeers.contains(bId), 'alice sees bob online');
     expect(bob.onlinePeers.contains(aId), true);
+    await waitFor(() => !alice.waitingForPeerOnline, 'request resumes');
+    await waitFor(() => alice.needsVerification || alice.awaitingApproval,
+        'pending request continues');
 
     // Bob leaves: Alice receives the offline presence update.
     await bob.disconnect();

@@ -23,14 +23,14 @@ go test -race ./...
 | Suite | Command | Result |
 |---|---|---|
 | Flutter analyzer | `flutter analyze` | **No issues found** |
-| Flutter tests | `flutter test` | **27/27 passed** |
+| Flutter tests | `flutter test` | **28/28 passed** |
 | macOS debug build | `flutter build macos --debug` | **Built** |
 | Go vet | `go vet ./...` | **clean** |
 | Go unit tests | `go test ./...` | **14/14 passed** (`yapsafe/crypto`) |
 | Go race detector | `go test -race ./...` | **passed** |
 | App launch smoke test | built `.app` started against a real relay | **stayed running**, no crash |
 
-## Flutter test breakdown (27)
+## Flutter test breakdown (28)
 
 ### `test/integration_test.dart` — 12 (real Go relay, no mocks)
 
@@ -39,9 +39,10 @@ identities and uses relay-only connections (no peer preselection).
 
 1. **relay-only connection** — both clients connect; no session, no session id,
    `sendText` is a no-op, no messages are produced.
-2. **presence** — Alice connects while Bob is offline: she is told Bob is
-   unavailable and the request is refused. After Bob connects, both see each other
-   as active; when Bob disconnects, Alice receives the offline update.
+2. **presence** — Alice connects while Bob is offline: she sees `Unavailable` and
+   the request waits (no exception/popup). When Bob connects, the pending request
+   resumes automatically and both see each other as active; when Bob disconnects,
+   Alice receives the offline update.
 3. **automatic request + approval + bidirectional chat** — Alice requests Bob by
    ID; Bob automatically receives the popup without selecting a peer; after
    approval the X25519 handshake completes and messages flow both ways. Both
@@ -80,10 +81,12 @@ identities and uses relay-only connections (no peer preselection).
 - Lab isolation: running all experiments leaves a separate controller's session,
   messages and events untouched.
 
-### `test/ui_test.dart` — 5
+### `test/ui_test.dart` — 6
 
 - Sidebar contains exactly `Secure Chat`, `Security Lab`, `Settings`; the removed
   standalone screens do not exist.
+- Switching to another section and back does **not** replay the completed
+  handshake (sections stay alive; no duplicate connection log).
 - Messaging composer is absent before an authenticated session.
 - Handshake visualization reveals real events progressively; Skip reveals the rest.
 - After the session, the composer exists and clicking a bubble opens the inline

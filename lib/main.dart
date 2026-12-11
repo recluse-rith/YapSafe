@@ -412,26 +412,26 @@ class _MainShellState extends State<MainShell> {
               onSelect: (i) => setState(() => _section = i),
             ),
             VerticalDivider(width: 1, color: yc.border),
-            Expanded(child: _body()),
+            Expanded(
+              // IndexedStack keeps each section alive, so returning to Secure
+              // Chat does not replay a completed handshake or reset the Lab.
+              child: IndexedStack(
+                index: _section,
+                children: [
+                  ChatView(c: c, reduceMotion: widget.reduceMotion),
+                  LabView(c: c),
+                  SettingsView(
+                    c: c,
+                    reduceMotion: widget.reduceMotion,
+                    onReduceMotion: widget.onReduceMotion,
+                  ),
+                ],
+              ),
+            ),
           ],
         );
       }),
     );
-  }
-
-  Widget _body() {
-    switch (_section) {
-      case 1:
-        return LabView(c: c);
-      case 2:
-        return SettingsView(
-          c: c,
-          reduceMotion: widget.reduceMotion,
-          onReduceMotion: widget.onReduceMotion,
-        );
-      default:
-        return ChatView(c: c, reduceMotion: widget.reduceMotion);
-    }
   }
 }
 
@@ -1004,6 +1004,11 @@ class _ChatViewState extends State<ChatView> {
               action: FilledButton(
                   onPressed: c.verifyPeer,
                   child: const Text('I verified — trust key'))),
+        if (c.waitingForPeerOnline)
+          _banner(context, YS.warning,
+              'Waiting for ${c.peerId} to come online…',
+              sub:
+                  '${c.peerId} is not connected to the relay right now. The request continues automatically when they connect.'),
         if (c.awaitingApproval)
           _banner(context, YS.warning,
               'Waiting for ${c.peerId} to approve the connection…'),

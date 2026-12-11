@@ -177,6 +177,10 @@ class RelayController extends ChangeNotifier {
   /// snapshot and live online/offline notifications).
   final Set<String> onlinePeers = {};
   bool presenceLoaded = false;
+
+  /// True while we are deliberately waiting for the selected peer to connect
+  /// to the relay before starting the request.
+  bool waitingForPeerOnline = false;
   bool get peerOnline => onlinePeers.contains(peerId);
 
   YSession? _session;
@@ -295,6 +299,7 @@ class RelayController extends ChangeNotifier {
     _pending = null;
     secure = false;
     sessionStartedAt = null;
+    waitingForPeerOnline = false;
     _resetApproval();
     _terminatedSessionIds.clear();
   }
@@ -389,6 +394,7 @@ class RelayController extends ChangeNotifier {
     _pending = null;
     needsVerification = false;
     fetchingKey = false;
+    waitingForPeerOnline = false;
     _resetApproval();
     if (wasSecure) {
       sessionEnded = true;
@@ -501,7 +507,11 @@ class RelayController extends ChangeNotifier {
       case 'online':
         if (from.isNotEmpty && from != myId) onlinePeers.add(from);
         if (from == peerId && from.isNotEmpty) {
-          if (contacts[peerId] == null) {
+          if (waitingForPeerOnline) {
+            waitingForPeerOnline = false;
+            status = '$peerId is online — continuing the request';
+            await _ensurePeerKey();
+          } else if (contacts[peerId] == null) {
             await _ensurePeerKey();
           } else if (initiator &&
               verifiedPeers.contains(peerId) &&
@@ -520,12 +530,12 @@ class RelayController extends ChangeNotifier {
           if (awaitingApproval) {
             awaitingApproval = false;
             _pendingRequestId = null;
-            _error('$peerId is not connected to the relay right now.');
+            waitingForPeerOnline = true;
             _emit('PEER_OFFLINE', 'Network',
                 '$peerId is not active on the relay', ok: false,
                 explain:
-                    'The relay reports that the peer is not connected, so no session can be established.');
-            status = '$peerId is not connected to the relay';
+                    'The request is paused until the peer reconnects; no session can be established while they are offline.');
+            status = 'waiting for $peerId to connect to the relay';
           } else if (secure) {
             _system('$peerId disconnected from the relay — session may be stale.');
             _emit('PEER_OFFLINE', 'Network',
@@ -726,18 +736,9 @@ class RelayController extends ChangeNotifier {
       throw Exception(
           'the identity key for $p changed — verify the new fingerprint first');
     }
-    // Presence is authoritative once the relay's snapshot has arrived.
-    if (presenceLoaded && !onlinePeers.contains(p)) {
-      peerId = p;
-      status = '$p is not connected to the relay right now';
-      _emit('PEER_OFFLINE', 'Network',
-          '$p is not active on the relay', ok: false,
-          explain:
-              'Ask them to launch YapSafe and connect to the relay. A request cannot reach an offline peer.');
-      _system('$p is not connected to the relay right now.');
-      notifyListeners();
-      throw Exception('$p is not connected to the relay right now');
-    }
+    // Presence is authoritative once the relay's snapshot has arrived. When the
+    // peer is offline we simply wait for them (no exception, no popup).
+    final peerIsOffline = presenceLoaded && !onlinePeers.contains(p);
     if (p != peerId) messages.clear();
     peerId = p;
     _session = null;
@@ -752,6 +753,18 @@ class RelayController extends ChangeNotifier {
     sessionEndNotice = null;
     _pendingRequestId = null;
     _pendingIncoming.remove(p);
+    if (peerIsOffline) {
+      waitingForPeerOnline = true;
+      fetchingKey = false;
+      status = 'waiting for $p to connect to the relay';
+      _emit('PEER_OFFLINE', 'Network',
+          '$p is not active on the relay', ok: false,
+          explain:
+              'The request will continue automatically once they launch YapSafe and connect to the relay.');
+      notifyListeners();
+      return;
+    }
+    waitingForPeerOnline = false;
     if (contacts[peerId] == null) {
       fetchingKey = true;
       status = 'fetching $peerId public key from relay…';
@@ -928,6 +941,7 @@ class RelayController extends ChangeNotifier {
     approved = false;
     sessionEnded = false;
     sessionEndNotice = null;
+    waitingForPeerOnline = false;
     _send({
       'type': 'connreq',
       'to': peerId,
@@ -1022,6 +1036,7 @@ class RelayController extends ChangeNotifier {
       String from, String ridHex, bool ok, String fp) async {
     sessionEnded = false;
     sessionEndNotice = null;
+    waitingForPeerOnline = false;
     incomingRequest = IncomingRequest(
       from: from,
       requestId: ridHex,

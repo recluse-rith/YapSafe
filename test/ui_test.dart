@@ -104,6 +104,32 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('switching sections does not replay the handshake', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final c = await populatedController();
+    await tester.pumpWidget(shell(c, reduceMotion: false));
+    await tester.pump();
+
+    // The recorded handshake is presented once.
+    expect(find.text('connection.log'), findsOneWidget);
+    await tester.tap(find.text('Skip'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Type an encrypted message…'), findsOneWidget);
+
+    // Leave Secure Chat and come back: no replay of the handshake.
+    await tester.tap(find.text('Security Lab'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Secure Chat'));
+    await tester.pumpAndSettle();
+    expect(find.text('connection.log'), findsNothing);
+    expect(find.text('Type an encrypted message…'), findsOneWidget);
+    expect(find.text('hello bob'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('security lab exposes self-contained run controls',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(1400, 900));

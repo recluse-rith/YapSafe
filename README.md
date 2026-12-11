@@ -39,8 +39,10 @@ someone requests a conversation and the other side approves it.
 
 - **Alice** connects, enters Bob's ID and taps **Request secure session**.
 - Presence is real: the relay reports who is online, so Alice sees `Active` /
-  `Unavailable` and cannot request an offline peer. If Bob disconnects mid-session,
-  Alice is warned and sending is blocked until he reconnects.
+  `Unavailable` next to the name. Requesting an unavailable peer simply shows a
+  yellow "waiting to come online" state and resumes automatically when they
+  connect — no error popup. If Bob disconnects mid-session, Alice is warned and
+  sending is blocked until he reconnects.
 - **Bob** does not select Alice or press connect. While connected to the relay he
   automatically receives a popup with Alice's identity, fingerprint, signature
   result and trust status.
@@ -418,7 +420,8 @@ Actual results for this revision are recorded in
 
 - exactly three navigation sections,
 - relay-only connection and automatic incoming requests without peer preselection,
-- presence (active/unavailable), offline request refusal and blocked sends,
+- presence (active/unavailable), automatic resume when an offline peer connects,
+  blocked sends while unavailable, and no handshake replay when switching tabs,
 - approval and rejection, progressive handshake visualization,
 - messaging unavailable before the authenticated session,
 - bidirectional encrypted communication,

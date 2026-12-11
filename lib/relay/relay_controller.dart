@@ -217,6 +217,9 @@ class RelayController extends ChangeNotifier {
   bool awaitingApproval = false; // initiator waiting for connaccept
   IncomingRequest? incomingRequest; // responder must Accept/Reject
   String? _pendingRequestId; // our outgoing request id (hex)
+  // True when this endpoint explicitly asked for a session (either side may
+  // initiate — the ID ordering only resolves simultaneous requests).
+  bool _sessionRequestedByMe = false;
   final Set<String> _seenRequestIds = {};
   // Incoming requests received before we had the requester's key.
   final Map<String, Map<String, dynamic>> _pendingIncoming = {};
@@ -300,6 +303,7 @@ class RelayController extends ChangeNotifier {
     secure = false;
     sessionStartedAt = null;
     waitingForPeerOnline = false;
+    _sessionRequestedByMe = false;
     _resetApproval();
     _terminatedSessionIds.clear();
   }
@@ -395,6 +399,7 @@ class RelayController extends ChangeNotifier {
     needsVerification = false;
     fetchingKey = false;
     waitingForPeerOnline = false;
+    _sessionRequestedByMe = false;
     _resetApproval();
     if (wasSecure) {
       sessionEnded = true;
@@ -556,6 +561,8 @@ class RelayController extends ChangeNotifier {
       case 'connreject':
         _pendingRequestId = null;
         awaitingApproval = false;
+        waitingForPeerOnline = false;
+        _sessionRequestedByMe = false;
         requestsRejected++;
         _error('$peerId rejected your connection request: $text');
         _emit('CONNECTION_REJECTED', 'Approval',
@@ -739,6 +746,7 @@ class RelayController extends ChangeNotifier {
     // Presence is authoritative once the relay's snapshot has arrived. When the
     // peer is offline we simply wait for them (no exception, no popup).
     final peerIsOffline = presenceLoaded && !onlinePeers.contains(p);
+    _sessionRequestedByMe = true;
     if (p != peerId) messages.clear();
     peerId = p;
     _session = null;
@@ -844,6 +852,8 @@ class RelayController extends ChangeNotifier {
 
   void _teardownSession({required bool byPeer, required String reason}) {
     if (_session == null) return;
+    _sessionRequestedByMe = false;
+    waitingForPeerOnline = false;
     _session = null;
     _next = null;
     _pending = null;
@@ -872,17 +882,14 @@ class RelayController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    // Only the initiator needs the TOFU gate here; the responder sees the
-    // fingerprint (and trust status) in the incoming-request popup.
-    if (initiator && !verifiedPeers.contains(peerId)) {
-      needsVerification = true;
-      status = 'verify $peerId fingerprint before chatting';
-      notifyListeners();
-      return;
-    }
-    needsVerification = false;
-    if (!approved && !secure) {
-      if (initiator) {
+    // Flag an unverified (TOFU) identity so the UI keeps showing the
+    // fingerprint warning, but never block delivery of a request that the user
+    // already asked for. The peer's popup also shows the trust status.
+    final iAmRequester = _sessionRequestedByMe;
+    needsVerification = (iAmRequester || initiator) &&
+        !verifiedPeers.contains(peerId);
+    if (!approved && !secure && !awaitingApproval) {
+      if (iAmRequester || initiator) {
         await _requestConnection();
       } else {
         status = 'waiting for $peerId to request a connection';
@@ -1061,6 +1068,7 @@ class RelayController extends ChangeNotifier {
     final req = incomingRequest;
     incomingRequest = null;
     if (req == null) return;
+    _sessionRequestedByMe = false;
     peerId = req.from; // ensure handshake targets the requester
     needsVerification = false;
     final rid = hexToBytes(req.requestId);
@@ -1092,6 +1100,7 @@ class RelayController extends ChangeNotifier {
     final req = incomingRequest;
     incomingRequest = null;
     if (req == null) return;
+    _sessionRequestedByMe = false;
     _send({'type': 'connreject', 'to': req.from, 'text': 'rejected by user'});
     requestsRejected++;
     _emit('CONNECTION_REJECTED', 'Approval',
@@ -1229,6 +1238,7 @@ class RelayController extends ChangeNotifier {
       _session = s;
       _pending = null;
       _next = null;
+      _sessionRequestedByMe = false;
       secure = true;
       sessionEnded = false;
       sessionEndNotice = null;
@@ -1280,6 +1290,7 @@ class RelayController extends ChangeNotifier {
         _session = _next;
         _next = null;
         used = _session;
+        _sessionRequestedByMe = false;
         secure = true;
         sessionEnded = false;
         sessionEndNotice = null;

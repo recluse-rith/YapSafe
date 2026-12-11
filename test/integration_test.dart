@@ -159,6 +159,43 @@ void main() {
     await alice.disconnect();
   });
 
+  test('a request made while the peer was offline is delivered when they connect',
+      () async {
+    final (alice, bob, aId, bId) = await pair();
+    expect(bId.compareTo(aId), greaterThan(0),
+        reason: 'bob must be the alphabetically larger ID for this regression');
+
+    // Bob connects while Alice is offline. He has never verified her key yet.
+    await bob.connect(server: server);
+    await waitFor(() => bob.loggedIn && bob.presenceLoaded, 'bob presence');
+    await bob.requestSession(aId);
+    expect(bob.waitingForPeerOnline, true);
+    expect(bob.status, contains('waiting'));
+    expect(bob.secure, false);
+
+    // Alice finally connects. Bob's pending request must reach her without him
+    // clicking anything again.
+    await alice.connect(server: server);
+    await waitFor(() => alice.incomingRequest != null,
+        'alice receives the pending request', seconds: 25);
+    expect(alice.incomingRequest!.from, bId);
+    expect(alice.incomingRequest!.signatureValid, true);
+    await waitFor(() => bob.waitingForPeerOnline == false, 'bob stops waiting');
+    // Bob is warned that Alice's fingerprint is not verified, but his request
+    // was still delivered (no extra click required).
+    expect(bob.needsVerification, true);
+
+    alice.acceptRequest();
+    await waitFor(() => alice.secure && bob.secure, 'both secure after resume');
+    await bob.sendText('resumed after coming online');
+    await waitFor(
+        () => alice.messages.any((m) => m.text == 'resumed after coming online'),
+        'message in resumed session');
+
+    await alice.disconnect();
+    await bob.disconnect();
+  });
+
   test('automatic request, approval and bidirectional encrypted chat',
       () async {
     final (alice, bob, aId, bId) = await pair();

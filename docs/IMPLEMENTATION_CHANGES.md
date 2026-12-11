@@ -194,7 +194,7 @@ sections: **Secure Chat**, **Security Lab**, **Settings**.
 
 ### Tests and verification
 
-Flutter: `flutter analyze` clean, `flutter test` 28/28 passing (12 relay integration,
+Flutter: `flutter analyze` clean, `flutter test` 29/29 passing (13 relay integration,
 4 lab, 6 UI, 5 responsive, 1 boot). Go: `go vet` clean, 14/14 crypto tests pass,
 race detector passes. `flutter build macos --debug` succeeds. Details and manual
 verification notes are in `docs/SECURITY_TESTS.md`.
@@ -219,6 +219,12 @@ verification notes are in `docs/SECURITY_TESTS.md`.
   or shows a popup/snackbar. Secure Chat shows an `Unavailable` status next to the
   name and a yellow "waiting to come online" banner; the request resumes
   automatically when the peer connects.
+- **Either side can initiate**: previously the alphabetically larger ID could never
+  send a connection request (the ID ordering was meant only to resolve simultaneous
+  requests). The explicit requester now sends `connreq` regardless of ID order, and
+  an offline pending request is re-sent when the peer comes online. An unverified
+  peer key shows a warning but no longer blocks delivery of an already-requested
+  session.
 
 ## V3.2 Cross-platform packaging
 

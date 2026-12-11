@@ -1592,7 +1592,7 @@ class _HandshakeFeedState extends State<HandshakeFeed> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
                     child: Text(
-                      '[·] ${c.fetchingKey ? "Retrieving public key…" : "Waiting for ${c.peerId}'s approval…"}',
+                      '[·] ${c.waitingForPeerOnline ? "Waiting for ${c.peerId} to connect to the relay…" : (c.fetchingKey ? "Retrieving public key…" : "Waiting for ${c.peerId}'s approval…")}',
                       style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 12,
@@ -1666,7 +1666,7 @@ class _HandshakeFeedState extends State<HandshakeFeed> {
   bool get _waiting =>
       !_completed &&
       _revealed >= _entries().length &&
-      (c.awaitingApproval || c.fetchingKey);
+      (c.waitingForPeerOnline || c.awaitingApproval || c.fetchingKey);
 
   Widget _line(YColor yc, _FeedEntry e) {
     final color = e.failure

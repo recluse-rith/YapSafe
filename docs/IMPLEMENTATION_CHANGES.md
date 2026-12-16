@@ -50,8 +50,10 @@ tracked in git. **They are treated as compromised.**
 
 - **Windows/Linux desktop builds are unverified** here (no toolchain); platform
   folders and instructions are included.
-- **Go CLI client** does not yet implement the approval extension, so Dart↔Go
-  automated interop through approval is pending (base handshake interop demonstrated).
+- **Go CLI client** implements only the base handshake: it has no
+  `connreq`/`connaccept`/`connreject`/`sessionend` handling, so it cannot complete
+  a Flutter approval session. Only primitive/wire parity (HKDF, AAD, AES-GCM) and
+  a manual base-handshake exchange are demonstrated.
 - No double-ratchet / post-compromise security; metadata not protected.
 - Security Lab reuses the relay attack modes; deeper isolated experiments (forged
   approval, cross-session replay UI) are partially covered by tests/logic but not all
@@ -90,7 +92,8 @@ tracked in git. **They are treated as compromised.**
 ### Still unverified / pending
 
 - Windows/Linux builds (no toolchain here).
-- Go CLI approval interop (base handshake interop demonstrated).
+- Go CLI end-to-end interop (base handshake only; approval/termination
+  control messages are not implemented in the CLI).
 - Visual inspection was limited to build/run in this headless environment; no
   screenshots captured here.
 

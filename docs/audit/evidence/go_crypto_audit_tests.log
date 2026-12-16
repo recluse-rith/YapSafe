@@ -1,0 +1,46 @@
+=== RUN   TestAuditAADExactBytesASCII
+--- PASS: TestAuditAADExactBytesASCII (0.00s)
+=== RUN   TestAuditAADUsesUTF8ByteLength
+--- PASS: TestAuditAADUsesUTF8ByteLength (0.00s)
+=== RUN   TestAuditDirectionalKeysDiffer
+--- PASS: TestAuditDirectionalKeysDiffer (0.00s)
+=== RUN   TestAuditCrossSessionReplayRejected
+--- PASS: TestAuditCrossSessionReplayRejected (0.00s)
+=== RUN   TestAuditNonceUniqueness
+--- PASS: TestAuditNonceUniqueness (0.00s)
+=== RUN   TestAuditMetadataBinding
+--- PASS: TestAuditMetadataBinding (0.00s)
+=== RUN   TestAuditEphemeralKeyClearedAfterFinish
+--- PASS: TestAuditEphemeralKeyClearedAfterFinish (0.00s)
+=== RUN   TestAuditWireJSONHidesSecrets
+--- PASS: TestAuditWireJSONHidesSecrets (0.00s)
+=== RUN   TestHandshakeAndMessagesBothWays
+--- PASS: TestHandshakeAndMessagesBothWays (0.00s)
+=== RUN   TestCiphertextHidesPlaintext
+--- PASS: TestCiphertextHidesPlaintext (0.00s)
+=== RUN   TestTamperedCiphertextRejected
+--- PASS: TestTamperedCiphertextRejected (0.00s)
+=== RUN   TestTamperedHeaderRejected
+--- PASS: TestTamperedHeaderRejected (0.00s)
+=== RUN   TestReplayRejected
+--- PASS: TestReplayRejected (0.00s)
+=== RUN   TestWrongKeyRejected
+--- PASS: TestWrongKeyRejected (0.00s)
+=== RUN   TestOwnMessageCannotBeReflected
+--- PASS: TestOwnMessageCannotBeReflected (0.00s)
+=== RUN   TestImpersonationRejected
+--- PASS: TestImpersonationRejected (0.00s)
+=== RUN   TestUnknownPeerRejected
+--- PASS: TestUnknownPeerRejected (0.00s)
+=== RUN   TestMITMSwappedEphemeralKeyRejected
+--- PASS: TestMITMSwappedEphemeralKeyRejected (0.00s)
+=== RUN   TestReplyFromOldSessionRejected
+--- PASS: TestReplyFromOldSessionRejected (0.00s)
+=== RUN   TestIdentityAndContactsSaveLoad
+--- PASS: TestIdentityAndContactsSaveLoad (0.00s)
+=== RUN   TestHKDFMatchesRFC5869
+--- PASS: TestHKDFMatchesRFC5869 (0.00s)
+=== RUN   TestLoginProof
+--- PASS: TestLoginProof (0.00s)
+PASS
+ok  	yapsafe/crypto	0.522s

@@ -11,7 +11,11 @@ Signal-equivalent. Every "secure" indicator in the UI is derived from real
 runtime events — never hardcoded.
 
 > Flutter desktop client (macOS / Windows / Linux), a Go TCP relay and a Go CLI
-> reference client. The Flutter and Go clients share the same wire protocol.
+> reference client. The Flutter and Go clients share the same base wire protocol;
+> the approval/termination control messages (`connreq`, `connaccept`,
+> `connreject`, `sessionend`) are currently Flutter-only, so the shipped Go CLI
+> cannot complete an end-to-end session with the Flutter app
+> (see `docs/INTEROPERABILITY.md`).
 
 ## What you see in the app
 

@@ -39,7 +39,11 @@ var (
 	known      ys.Contacts // name -> first key that logged in with it (trust on first use)
 	usersFile  = flag.String("users", "relay-users.json", "file that remembers each user's key")
 	attackFlag = flag.String("attack", "", "act maliciously: tamper, replay or mitm")
-	attackMode string
+	// Demo attacks let a client trigger the relay's built-in tamper/replay/mitm
+	// behaviour. They are off by default so a normal client cannot sabotage other
+	// users' sessions (F-02); enable only for controlled demonstrations.
+	demoAttacks = flag.Bool("allow-demo-attacks", false, "allow a logged-in client to toggle the demo attack mode")
+	attackMode  string
 )
 
 func currentAttack() string {
@@ -126,12 +130,13 @@ func handle(nc net.Conn) {
 	}
 	mu.Unlock()
 	log.Printf("%s logged in", name)
+	// Reply to the new client first: notifying an existing peer that stops
+	// reading must not delay the login response.
+	presence, _ := json.Marshal(online)
+	c.send(Envelope{Type: "presence", Body: presence})
 	for _, o := range others {
 		o.send(Envelope{Type: "online", From: name})
 	}
-	// Tell the newly connected client who is already online (presence snapshot).
-	presence, _ := json.Marshal(online)
-	c.send(Envelope{Type: "presence", Body: presence})
 
 	for sc.Scan() {
 		var e Envelope
@@ -158,13 +163,24 @@ func handle(nc net.Conn) {
 				c.send(Envelope{Type: "error", Text: "unknown attack mode"})
 				continue
 			}
+			if !*demoAttacks {
+				log.Printf("REJECTED setattack %q from %s: demo attacks disabled (start relay with -allow-demo-attacks)", m, name)
+				c.send(Envelope{Type: "error", Text: "demo attacks are disabled on this relay"})
+				continue
+			}
 			setAttack(m)
 			log.Printf("attack mode set to %q by %s", m, name)
+			// Snapshot targets under the lock, then broadcast without holding it so
+			// a slow/non-reading client cannot stall every other user (F-03).
 			mu.Lock()
+			targets := make([]*conn, 0, len(users))
 			for _, o := range users {
-				o.send(Envelope{Type: "attackstatus", Text: m})
+				targets = append(targets, o)
 			}
 			mu.Unlock()
+			for _, o := range targets {
+				o.send(Envelope{Type: "attackstatus", Text: m})
+			}
 			continue
 		}
 		e.From = name

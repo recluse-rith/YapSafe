@@ -17,7 +17,8 @@
   (`getkey`) and an optional command-line demo attack flag (`setattack`). It never
   sees plaintext and forwards every addressed envelope, including `sessionend`.
 - **Go CLI client (`relay_go/cmd/client`)** — reference implementation of the
-  same handshake/session protocol; used for interoperability.
+  base handshake and message crypto; it does not implement the Flutter approval
+  extension, so it is used for primitive/wire parity, not end-to-end interop.
 
 ## Trust boundaries
 

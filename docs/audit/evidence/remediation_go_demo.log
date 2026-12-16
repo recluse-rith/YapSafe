@@ -1,0 +1,37 @@
+# date: 2026-12-16T07:26:08Z
+# commit: 90f65547caa9b9b596c92f17ed74a60028f951cb + uncommitted remediation
+# command: go run ./cmd/demo
+
+
+== 1. Alice and Bob create identity keys (Ed25519)
+   alice fingerprint: dd6c 9566 7eac 12cf e43f 1390 7cf5 aa46
+   bob   fingerprint: c23b 685b dcb3 3f7b c70f 9421 aedd c25f
+   They compare fingerprints in person, then trust each other's key.
+
+== 2. Signed X25519 handshake
+   alice -> bob  hello: {"from":"alice","to":"bob","eph_pub":"en4JNUQTso/Q4Ie2qgvQRjZViTKB1Xxqc/+U0is1lQo=","signature":"TpEBDznxu3Vf+uZbuqlPtFd9CQ/YCG40WNg/RP7FLPwW6xnzqoC3j4yNwg3U4bvWm27j119glY44aOOaAhYEAQ=="}
+   bob -> alice  reply: {"from":"bob","to":"alice","eph_pub":"wX9BdL+BUQNkbXR+QN8uAjEHyZdpvjUKYIQgE5Ki6U0=","signature":"AzUScwCHNPg8n8a9lGzw9D9itC/eZsqBLWMTiWPkGsMqDeLs5APpRrHggJu+qXFDGD4E410JvZJ/G9kVxerlAw=="}
+   Both sides verified the other's signature and derived the same session keys.
+
+== 3. Encrypted message (AES-256-GCM)
+   what the server sees: {"from":"alice","to":"bob","seq":1,"nonce":"E/L9VGBNk8gzOgsf","ciphertext":"ciICWv847ZgdwCfojyOD+0lQVnH4FZ0WFXMVMCZd5FMF++KJ26KV3g=="}
+   bob decrypts: "meet at the library at 6"
+   alice decrypts bob's reply: "ok, see you there"
+
+== 4. Attacks
+   BLOCKED  Server flips one bit of the ciphertext
+            -> decryption failed: message was tampered with or used the wrong key
+   BLOCKED  Server changes the seq number (AAD)
+            -> decryption failed: message was tampered with or used the wrong key
+   BLOCKED  Server replays an old message
+            -> replayed or out-of-order message (seq too old)
+   BLOCKED  Mallory sends a hello claiming to be alice
+            -> handshake signature is invalid
+   BLOCKED  MITM swaps alice's ephemeral key
+            -> handshake signature is invalid
+   BLOCKED  Unknown user eve tries to start a chat
+            -> peer is not a trusted contact: "eve"
+   BLOCKED  Hello addressed to carol is delivered to bob
+            -> message is not addressed to me
+
+All attacks were rejected.

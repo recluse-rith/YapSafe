@@ -1,0 +1,19 @@
+suite,command,exit_code,result,evidence
+Go vet (baseline),go vet ./...,0,clean,go_full_suite.log
+Go tests (baseline),go test -count=1 ./...,0,crypto+server pass,go_full_suite.log
+Go race (baseline),go test -race -count=1 ./...,0,race clean,go_full_suite.log
+Go audit (baseline verbose),go test -count=1 -v ./crypto ./cmd/server,0,28 pass / 0 fail,go_audit_tests_full_verbose.log
+Flutter pub get,flutter pub get,0,dependencies resolved,prep_flutter_pub_get.log
+Flutter analyze (baseline),flutter analyze,0,No issues found,flutter_analyze.log
+Flutter full test (first run),flutter test,1,1 transient timeout (not reproducible),flutter_test.log
+Flutter full test (baseline final),flutter test,0,49/49 pass,flutter_full_suite.log
+Dart crypto audit (baseline),flutter test test/audit_crypto_test.dart,0,11/11 pass,dart_crypto_audit_tests.log
+Dart protocol audit (baseline),flutter test test/audit_protocol_test.dart,0,7/7 pass,dart_protocol_audit_tests.log
+Dart network/interop audit,flutter test test/audit_network_interop_test.dart,0,2/2 pass,dart_network_interop_tests.log
+Go vet + race (post-remediation),go vet ./... && go test -race -count=1 -v ./...,0,29/29 pass (race clean),remediation_go_tests.log
+Go demo harness (post-remediation),go run ./cmd/demo,0,chat works; 7/7 attacks blocked,remediation_go_demo.log
+Flutter analyze (post-remediation),flutter analyze,0,No issues found,remediation_flutter_analyze.log
+Flutter full test (post-remediation),flutter test,0,49/49 pass (3x + re-run),remediation_flutter_full_suite.log
+Automated test suites total (post-remediation),Flutter + Go,0,78/78 pass (100.0%; includes 2 limitation-confirmation tests),remediation_go_tests.log;remediation_flutter_full_suite.log
+Security verification controls (post-remediation),see SECURITY_VERIFICATION.md,-,43/46 pass (93.5%; 3 Partial; excludes SEC03-T8 limitation row),SECURITY_VERIFICATION.md
+Security verification all rows (post-remediation),see SECURITY_VERIFICATION.md,-,43/47 pass (91.5%; 3 Partial; 1 Limitation SEC03-T8),SECURITY_VERIFICATION.md

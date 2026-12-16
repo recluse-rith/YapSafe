@@ -162,6 +162,9 @@ cannot be enforced against a malicious relay.
 ## 8. Lab control (relay)
 
 `{type:"setattack", text:"tamper|replay|mitm|"}` changes the relay's demo attack
-mode. The YapSafe desktop client does **not** use this: the Security Lab runs
+mode **only when the relay is started with `-allow-demo-attacks`** (disabled by
+default so a logged-in user cannot tamper with other sessions). The startup
+`-attack tamper|replay|mitm` flag remains available for controlled CLI demos.
+The YapSafe desktop client does **not** use `setattack`: the Security Lab runs
 self-contained local experiments with the real crypto code and never touches a
-live conversation. The relay flag remains available for command-line demos.
+live conversation.

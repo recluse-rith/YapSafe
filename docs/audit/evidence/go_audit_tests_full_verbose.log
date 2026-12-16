@@ -1,0 +1,77 @@
+=== RUN   TestAuditAADExactBytesASCII
+--- PASS: TestAuditAADExactBytesASCII (0.00s)
+=== RUN   TestAuditAADUsesUTF8ByteLength
+--- PASS: TestAuditAADUsesUTF8ByteLength (0.00s)
+=== RUN   TestAuditDirectionalKeysDiffer
+--- PASS: TestAuditDirectionalKeysDiffer (0.00s)
+=== RUN   TestAuditCrossSessionReplayRejected
+--- PASS: TestAuditCrossSessionReplayRejected (0.00s)
+=== RUN   TestAuditNonceUniqueness
+--- PASS: TestAuditNonceUniqueness (0.00s)
+=== RUN   TestAuditMetadataBinding
+--- PASS: TestAuditMetadataBinding (0.00s)
+=== RUN   TestAuditEphemeralKeyClearedAfterFinish
+--- PASS: TestAuditEphemeralKeyClearedAfterFinish (0.00s)
+=== RUN   TestAuditWireJSONHidesSecrets
+--- PASS: TestAuditWireJSONHidesSecrets (0.00s)
+=== RUN   TestAuditIdentityFileMode0600
+--- PASS: TestAuditIdentityFileMode0600 (0.00s)
+=== RUN   TestHandshakeAndMessagesBothWays
+--- PASS: TestHandshakeAndMessagesBothWays (0.00s)
+=== RUN   TestCiphertextHidesPlaintext
+--- PASS: TestCiphertextHidesPlaintext (0.00s)
+=== RUN   TestTamperedCiphertextRejected
+--- PASS: TestTamperedCiphertextRejected (0.00s)
+=== RUN   TestTamperedHeaderRejected
+--- PASS: TestTamperedHeaderRejected (0.00s)
+=== RUN   TestReplayRejected
+--- PASS: TestReplayRejected (0.00s)
+=== RUN   TestWrongKeyRejected
+--- PASS: TestWrongKeyRejected (0.00s)
+=== RUN   TestOwnMessageCannotBeReflected
+--- PASS: TestOwnMessageCannotBeReflected (0.00s)
+=== RUN   TestImpersonationRejected
+--- PASS: TestImpersonationRejected (0.00s)
+=== RUN   TestUnknownPeerRejected
+--- PASS: TestUnknownPeerRejected (0.00s)
+=== RUN   TestMITMSwappedEphemeralKeyRejected
+--- PASS: TestMITMSwappedEphemeralKeyRejected (0.00s)
+=== RUN   TestReplyFromOldSessionRejected
+--- PASS: TestReplyFromOldSessionRejected (0.00s)
+=== RUN   TestIdentityAndContactsSaveLoad
+--- PASS: TestIdentityAndContactsSaveLoad (0.00s)
+=== RUN   TestHKDFMatchesRFC5869
+--- PASS: TestHKDFMatchesRFC5869 (0.00s)
+=== RUN   TestLoginProof
+--- PASS: TestLoginProof (0.00s)
+PASS
+ok  	yapsafe/crypto	0.746s
+=== RUN   TestAuditRelayRejectsSecondKeyForRegisteredName
+2026/12/15 20:11:15 alice logged in
+2026/12/15 20:11:15 alice disconnected
+2026/12/15 20:11:15 REJECTED login as "alice": key does not match the one first used with that name
+--- PASS: TestAuditRelayRejectsSecondKeyForRegisteredName (0.00s)
+=== RUN   TestAuditFirstContactTOFUAllowsNameSquatting
+2026/12/15 20:11:15 bob logged in
+2026/12/15 20:11:15 bob disconnected
+2026/12/15 20:11:15 REJECTED login as "bob": key does not match the one first used with that name
+    audit_relay_test.go:112: CONFIRMED LIMITATION: first-contact TOFU lets an earlier user hold the name: "bob is registered with a different key"
+--- PASS: TestAuditFirstContactTOFUAllowsNameSquatting (0.00s)
+=== RUN   TestAuditRelayRejectsNameMismatchLogin
+--- PASS: TestAuditRelayRejectsNameMismatchLogin (0.00s)
+=== RUN   TestAuditAnyLoggedInUserCanEnableAttackMode
+2026/12/15 20:11:15 eve logged in
+2026/12/15 20:11:15 attack mode set to "tamper" by eve
+    audit_relay_test.go:148: CONFIRMED: any authenticated user toggled the global relay attack mode
+2026/12/15 20:11:15 eve disconnected
+--- PASS: TestAuditAnyLoggedInUserCanEnableAttackMode (0.00s)
+=== RUN   TestAuditBlockedBroadcastStallsGlobalLock
+2026/12/15 20:11:15 attacker logged in
+2026/12/15 20:11:15 attack mode set to "mitm" by attacker
+    audit_relay_test.go:197: CONFIRMED: victim login stalled >1.2s while setattack broadcast held the global mutex
+2026/12/15 20:11:16 attacker disconnected
+2026/12/15 20:11:16 victim logged in
+2026/12/15 20:11:16 victim disconnected
+--- PASS: TestAuditBlockedBroadcastStallsGlobalLock (1.60s)
+PASS
+ok  	yapsafe/cmd/server	1.863s

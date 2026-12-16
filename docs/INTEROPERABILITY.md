@@ -18,23 +18,40 @@ The Flutter (Dart) client and the Go CLI client implement the same wire protocol
 
 ## Verified
 
-- **Dart ↔ Go** (manual, this environment): a Dart "alice" performed the handshake
-  with the Go "bob" through the Go relay; Go decrypted a Dart-sent message
-  (`"hi from dart alice"`). This confirms the crypto and framing match.
+- **Dart ↔ Go base handshake** (manual, this environment): a Dart "alice" performed the
+  base handshake with the Go "bob" through the Go relay; Go decrypted a Dart-sent
+  message (`"hi from dart alice"`). This confirms the crypto primitives and framing
+  match. It does **not** include the approval exchange (see limitation below).
 - **Dart ↔ Dart through the Go relay** (automated): `test/integration_test.dart`.
 
-## How to reproduce Dart↔Go
+## Historical base-handshake reproduction (without approval)
 
 1. Start the relay: `cd relay_go && go run ./cmd/server -addr :7001`.
 2. Go side: `go run ./cmd/client init bob`, add the Dart public key to
    `bob-contacts.json`, then `go run ./cmd/client chat -id bob -peer alice`.
-3. Flutter side: connect as `alice` to `localhost:7001`, fetch/verify `bob`, approve,
-   and chat. (Note: the Flutter client's approval step is an addition on top of the
-   base handshake — the Go CLI reference client does not send `connreq`.)
+3. Note: with the current Flutter client (which enforces `connreq`/`connaccept`
+   approval before accepting `hello`), this cross-client flow **cannot** complete
+   end-to-end; see the limitation below.
+
+## Known limitation (important)
+
+The Go CLI implements only the **base signed-X25519 handshake and messages**. It
+does **not** handle the Flutter approval/termination control messages, so the
+shipped binaries **cannot complete a session with each other**:
+
+- missing inbound handling: `connreq`, `connaccept`, `connreject`, `sessionend`;
+- consequently the Flutter client stays in `awaitingApproval` when Flutter
+  initiates (`connreq` is ignored by the CLI), and rejects the CLI's unapproved
+  `hello` (`HANDSHAKE_REJECTED`) when the Go CLI initiates (`id < peer`).
+
+The manual Dart↔Go run above bypassed the approval step; it is evidence of wire and
+crypto parity only, not of end-to-end client interoperability.
 
 ## Status
 
-Wire formats are shared and demonstrated. A fully automated four-way matrix
-(Go↔Go, Dart↔Dart, Go↔Dart, Dart↔Go) is a documented next step; the approval
-extension must be added to the Go CLI client to make the cross-client approval path
-fully symmetric.
+Wire formats (HKDF, AAD, AES-GCM, framing) are shared and demonstrated. A fully
+automated four-way matrix (Go↔Go, Dart↔Dart, Go↔Dart, Dart↔Go) requires
+implementing `connreq`/`connaccept`/`connreject`/`sessionend` in the Go CLI; until
+then Dart↔Go end-to-end sessions are **not** supported and this document must not be
+read as claiming otherwise. Automated Dart↔Go tests cover primitive parity and
+document the approval gap (`test/audit_network_interop_test.dart`).

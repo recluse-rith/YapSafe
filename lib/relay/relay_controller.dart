@@ -100,7 +100,20 @@ Future<Directory> _dataDir() async {
   final d = await getApplicationSupportDirectory();
   final y = Directory('${d.path}/yapsafe');
   if (!await y.exists()) await y.create(recursive: true);
+  await _restrictMode(y, '700');
   return y;
+}
+
+// Identity material lives here, so keep the directory and seed file private to
+// the owner. Dart creates files with the process umask (typically 0644); the Go
+// CLI already uses 0600. Windows has no POSIX mode bits, so this is a no-op.
+Future<void> _restrictMode(FileSystemEntity e, String mode) async {
+  if (Platform.isWindows) return;
+  try {
+    await Process.run('chmod', [mode, e.path]);
+  } catch (_) {
+    // Best effort: a failure here must not break identity persistence.
+  }
 }
 
 Future<Map<String, List<int>>> loadIdentities() async {
@@ -119,6 +132,7 @@ Future<void> saveIdentityToStore(Identity id) async {
   all[id.id] = id.seed;
   final f = File('${(await _dataDir()).path}/identities.json');
   await f.writeAsString(jsonEncode(all.map((k, v) => MapEntry(k, b64(v)))));
+  await _restrictMode(f, '600');
 }
 
 Future<Map<String, List<int>>> loadContacts(String id) async {

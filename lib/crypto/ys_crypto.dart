@@ -325,12 +325,17 @@ class YSession {
 
   static List<int> aad(String from, String to, int seq) {
     final b = BytesBuilder();
-    final lenF = from.codeUnits.length;
+    // Length prefixes are UTF-8 byte counts, matching the Go relay
+    // (uint16(len(from))). Using codeUnits.length here would break AEAD
+    // authentication across implementations for non-ASCII IDs.
+    final fromBytes = utf8.encode(from);
+    final lenF = fromBytes.length;
     b.add([(lenF >> 8) & 0xff, lenF & 0xff]);
-    b.add(utf8.encode(from));
-    final lenT = to.codeUnits.length;
+    b.add(fromBytes);
+    final toBytes = utf8.encode(to);
+    final lenT = toBytes.length;
     b.add([(lenT >> 8) & 0xff, lenT & 0xff]);
-    b.add(utf8.encode(to));
+    b.add(toBytes);
     final s = seq;
     for (var i = 7; i >= 0; i--) {
       b.add([(s >> (i * 8)) & 0xff]);

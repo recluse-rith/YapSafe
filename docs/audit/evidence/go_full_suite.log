@@ -1,0 +1,14 @@
+### go vet
+VET_EXIT=0
+### go test (all)
+?   	yapsafe/cmd/client	[no test files]
+?   	yapsafe/cmd/demo	[no test files]
+ok  	yapsafe/cmd/server	1.875s
+ok  	yapsafe/crypto	0.771s
+TEST_EXIT=0
+### go test -race (all)
+?   	yapsafe/cmd/client	[no test files]
+?   	yapsafe/cmd/demo	[no test files]
+ok  	yapsafe/cmd/server	3.139s
+ok  	yapsafe/crypto	2.147s
+RACE_EXIT=0

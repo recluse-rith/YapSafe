@@ -1,0 +1,29 @@
+=== RUN   TestAuditRelayRejectsSecondKeyForRegisteredName
+2026/12/15 20:06:40 alice logged in
+2026/12/15 20:06:40 alice disconnected
+2026/12/15 20:06:40 REJECTED login as "alice": key does not match the one first used with that name
+--- PASS: TestAuditRelayRejectsSecondKeyForRegisteredName (0.00s)
+=== RUN   TestAuditFirstContactTOFUAllowsNameSquatting
+2026/12/15 20:06:40 bob logged in
+2026/12/15 20:06:40 bob disconnected
+2026/12/15 20:06:40 REJECTED login as "bob": key does not match the one first used with that name
+    audit_relay_test.go:112: CONFIRMED LIMITATION: first-contact TOFU lets an earlier user hold the name: "bob is registered with a different key"
+--- PASS: TestAuditFirstContactTOFUAllowsNameSquatting (0.00s)
+=== RUN   TestAuditRelayRejectsNameMismatchLogin
+--- PASS: TestAuditRelayRejectsNameMismatchLogin (0.00s)
+=== RUN   TestAuditAnyLoggedInUserCanEnableAttackMode
+2026/12/15 20:06:40 eve logged in
+2026/12/15 20:06:40 attack mode set to "tamper" by eve
+    audit_relay_test.go:148: CONFIRMED: any authenticated user toggled the global relay attack mode
+2026/12/15 20:06:40 eve disconnected
+--- PASS: TestAuditAnyLoggedInUserCanEnableAttackMode (0.00s)
+=== RUN   TestAuditBlockedBroadcastStallsGlobalLock
+2026/12/15 20:06:40 attacker logged in
+2026/12/15 20:06:40 attack mode set to "mitm" by attacker
+    audit_relay_test.go:197: CONFIRMED: victim login stalled >1.2s while setattack broadcast held the global mutex
+2026/12/15 20:06:41 attacker disconnected
+2026/12/15 20:06:41 victim logged in
+2026/12/15 20:06:41 victim disconnected
+--- PASS: TestAuditBlockedBroadcastStallsGlobalLock (1.60s)
+PASS
+ok  	yapsafe/cmd/server	2.182s

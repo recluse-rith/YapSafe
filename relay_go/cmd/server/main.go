@@ -39,20 +39,7 @@ var (
 	known      ys.Contacts // name -> first key that logged in with it (trust on first use)
 	usersFile  = flag.String("users", "relay-users.json", "file that remembers each user's key")
 	attackFlag = flag.String("attack", "", "act maliciously: tamper, replay or mitm")
-	attackMode string
 )
-
-func currentAttack() string {
-	mu.Lock()
-	defer mu.Unlock()
-	return attackMode
-}
-
-func setAttack(m string) {
-	mu.Lock()
-	attackMode = m
-	mu.Unlock()
-}
 
 func main() {
 	addr := flag.String("addr", ":7001", "listen address")
@@ -64,13 +51,12 @@ func main() {
 	if *attackFlag != "" && *attackFlag != "tamper" && *attackFlag != "replay" && *attackFlag != "mitm" {
 		log.Fatalf("unknown -attack %q (use tamper, replay or mitm)", *attackFlag)
 	}
-	setAttack(*attackFlag)
 	var ln net.Listener
 	ln, err = net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("relay listening on %s (attack mode: %q)", *addr, currentAttack())
+	log.Printf("relay listening on %s (attack mode: %q)", *addr, *attackFlag)
 	for {
 		nc, err := ln.Accept()
 		if err != nil {
@@ -97,9 +83,9 @@ func handle(nc net.Conn) {
 
 	var login Envelope
 	var proof ys.LoginProof
-	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &login) != nil || login.Type != "login" || login.From == "" ||
+	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &login) != nil || login.Type != "login" || login.From == "" || len(login.From) > 64 ||
 		json.Unmarshal(login.Body, &proof) != nil || !ys.VerifyLogin(login.From, challenge, &proof) {
-		c.send(Envelope{Type: "error", Text: "first message must be a login signed with your identity key"})
+		c.send(Envelope{Type: "error", Text: "first message must be a login (name up to 64 bytes) signed with your identity key"})
 		return
 	}
 	name := login.From
@@ -152,21 +138,6 @@ func handle(nc net.Conn) {
 			c.send(Envelope{Type: "key", From: target, Body: b})
 			continue
 		}
-		if e.Type == "setattack" {
-			m := e.Text
-			if m != "" && m != "tamper" && m != "replay" && m != "mitm" {
-				c.send(Envelope{Type: "error", Text: "unknown attack mode"})
-				continue
-			}
-			setAttack(m)
-			log.Printf("attack mode set to %q by %s", m, name)
-			mu.Lock()
-			for _, o := range users {
-				o.send(Envelope{Type: "attackstatus", Text: m})
-			}
-			mu.Unlock()
-			continue
-		}
 		e.From = name
 		log.Printf("%s -> %s [%s] %s", e.From, e.To, e.Type, e.Body)
 		forward(c, e)
@@ -201,7 +172,7 @@ func forward(sender *conn, e Envelope) {
 		return
 	}
 
-	mode := currentAttack()
+	mode := *attackFlag
 	switch {
 	case mode == "tamper" && e.Type == "msg":
 		var m ys.Message

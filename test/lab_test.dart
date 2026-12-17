@@ -6,6 +6,11 @@ import 'package:yapsafe_app/relay/relay_controller.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('AAD length prefix counts UTF-8 bytes (matches Go len())', () {
+    // 'é' is 1 UTF-16 unit but 2 UTF-8 bytes.
+    expect(YSession.aad('é', 'b', 1).sublist(0, 4), [0, 2, 0xc3, 0xa9]);
+  });
+
   test('tampering experiment uses real GCM and rejects the modified packet',
       () async {
     final r = await Laboratory.tamper();

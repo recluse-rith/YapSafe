@@ -14,7 +14,7 @@
   - `main.dart` — three-section UI (Secure Chat, Security Lab, Settings) driven
     entirely by real events/state.
 - **Go relay (`relay_go/cmd/server`)** — untrusted message router, key directory
-  (`getkey`) and an optional command-line demo attack flag (`setattack`). It never
+  (`getkey`) and an optional command-line demo attack flag (`-attack`). It never
   sees plaintext and forwards every addressed envelope, including `sessionend`.
 - **Go CLI client (`relay_go/cmd/client`)** — reference implementation of the
   same handshake/session protocol; used for interoperability.

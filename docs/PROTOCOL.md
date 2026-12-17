@@ -15,7 +15,7 @@ Public keys are 32 bytes; Ed25519 signatures 64 bytes.
 
 The relay forwards any envelope addressed with `to` (including `connreq`,
 `connaccept`, `connreject`, `hello`, `reply`, `msg` and `sessionend`). It handles
-`getkey` and `setattack` itself.
+`getkey` itself.
 
 ## 1. Identity
 
@@ -161,7 +161,7 @@ cannot be enforced against a malicious relay.
 
 ## 8. Lab control (relay)
 
-`{type:"setattack", text:"tamper|replay|mitm|"}` changes the relay's demo attack
-mode. The YapSafe desktop client does **not** use this: the Security Lab runs
-self-contained local experiments with the real crypto code and never touches a
-live conversation. The relay flag remains available for command-line demos.
+The relay's demo attack mode (`tamper`, `replay`, `mitm`) is set only with its
+`-attack` command-line flag at startup. Clients cannot change it over the
+network. The YapSafe desktop client never uses it: the Security Lab runs
+self-contained local experiments with the real crypto code.

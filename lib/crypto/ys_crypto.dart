@@ -194,7 +194,7 @@ class Initiator {
     return YSession.create(
       myId: me.id,
       peerId: peerId,
-      shared: await shared.extractBytes(),
+      shared: _checkShared(await shared.extractBytes()),
       ephA: ephPub,
       ephB: reply.ephPub,
       iAmInitiator: true,
@@ -236,7 +236,7 @@ Future<RespondResult> respond(
   final session = await YSession.create(
     myId: me.id,
     peerId: hello.from,
-    shared: await shared.extractBytes(),
+    shared: _checkShared(await shared.extractBytes()),
     ephA: hello.ephPub,
     ephB: ephPub,
     iAmInitiator: false,
@@ -325,12 +325,9 @@ class YSession {
 
   static List<int> aad(String from, String to, int seq) {
     final b = BytesBuilder();
-    final lenF = from.codeUnits.length;
-    b.add([(lenF >> 8) & 0xff, lenF & 0xff]);
-    b.add(utf8.encode(from));
-    final lenT = to.codeUnits.length;
-    b.add([(lenT >> 8) & 0xff, lenT & 0xff]);
-    b.add(utf8.encode(to));
+    // Length is in UTF-8 bytes, like Go's len(string); lp() also rejects >65535.
+    b.add(lpStr(from));
+    b.add(lpStr(to));
     final s = seq;
     for (var i = 7; i >= 0; i--) {
       b.add([(s >> (i * 8)) & 0xff]);
@@ -377,9 +374,15 @@ class YSession {
       return (clear, aadBytes, mac);
     } catch (_) {
       throw SessionException(
-          'decryption failed: message was tampered with or used the wrong key');
+          'decryption failed (GCM tag invalid): message was tampered with or used the wrong key');
     }
   }
+}
+
+/// Rejects the all-zero X25519 output a low-order public key produces (Go's crypto/ecdh does the same).
+List<int> _checkShared(List<int> shared) {
+  if (shared.every((b) => b == 0)) throw HandshakeException('bad ephemeral key');
+  return shared;
 }
 
 List<int> _randomBytes(int n) {

@@ -87,11 +87,11 @@ void main() {
   /// drives Alice's request through the automatic incoming path on Bob.
   Future<void> establish(
       RelayController alice, RelayController bob, String bId,
-      {bool accept = true}) async {
+      {bool accept = true, String srv = server}) async {
     // Bob connects first so the relay has his key in the directory.
-    await bob.connect(server: server);
+    await bob.connect(server: srv);
     await waitFor(() => bob.loggedIn, 'bob relay login');
-    await alice.connect(server: server);
+    await alice.connect(server: srv);
     await waitFor(() => alice.loggedIn, 'alice relay login');
     expect(alice.connected, true);
     expect(alice.secure, false);
@@ -432,5 +432,34 @@ void main() {
 
     await alice.disconnect();
     await bob.disconnect();
+  });
+
+  test('tampering relay: receiver shows a visible GCM rejection', () async {
+    const tport = 7102;
+    final bin = '${tmp.path}/relay_server';
+    final evil = await Process.start(bin,
+        ['-addr', ':$tport', '-users', '${tmp.path}/users_t.json', '-attack', 'tamper'],
+        workingDirectory: relayDir);
+    try {
+      await Future.delayed(const Duration(milliseconds: 500));
+      final (alice, bob, _, bId) = await pair();
+      await establish(alice, bob, bId, accept: false, srv: 'localhost:$tport');
+      bob.acceptRequest();
+      await waitFor(
+          () => bob.messages.any((m) =>
+              m.kind == MsgKind.error && m.text.contains('GCM tag invalid')),
+          'bob shows the rejection');
+      expect(
+          bob.events.any((e) =>
+              e.type == 'AUTHENTICATION_FAILED' &&
+              '${e.data['reason']}'.contains('GCM tag invalid')),
+          true,
+          reason: 'the connection log must show the failure');
+      expect(bob.secure, false, reason: 'a tampered confirmation must not open a session');
+      await alice.disconnect();
+      await bob.disconnect();
+    } finally {
+      evil.kill(ProcessSignal.sigkill);
+    }
   });
 }

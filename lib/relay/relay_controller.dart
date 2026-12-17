@@ -100,6 +100,8 @@ Future<Directory> _dataDir() async {
   final d = await getApplicationSupportDirectory();
   final y = Directory('${d.path}/yapsafe');
   if (!await y.exists()) await y.create(recursive: true);
+  // Holds private identity seeds: owner-only, like the Go client's 0600 key file.
+  if (!Platform.isWindows) await Process.run('chmod', ['700', y.path]);
   return y;
 }
 
@@ -119,6 +121,7 @@ Future<void> saveIdentityToStore(Identity id) async {
   all[id.id] = id.seed;
   final f = File('${(await _dataDir()).path}/identities.json');
   await f.writeAsString(jsonEncode(all.map((k, v) => MapEntry(k, b64(v)))));
+  if (!Platform.isWindows) await Process.run('chmod', ['600', f.path]);
 }
 
 Future<Map<String, List<int>>> loadContacts(String id) async {
@@ -590,9 +593,6 @@ class RelayController extends ChangeNotifier {
         if (body is Map<String, dynamic>) {
           await _onMsg(EncryptedMsg.fromJson(body));
         }
-        break;
-      case 'attackstatus':
-        // The lab is local and self-contained; ignore relay-wide attack modes.
         break;
     }
     notifyListeners();
@@ -1274,6 +1274,7 @@ class RelayController extends ChangeNotifier {
     List<int>? aadBytes;
     List<int>? tag;
     YSession? used;
+    String? nextErr;
     if (_next != null) {
       try {
         (clear, aadBytes, tag) = await _next!.decrypt(m);
@@ -1297,8 +1298,9 @@ class RelayController extends ChangeNotifier {
               'session_id': _session!.id
             });
         _system('secure session established with ${m.from} (confirmation received)');
-      } catch (_) {
+      } catch (err) {
         clear = null;
+        nextErr = '$err';
       }
     }
     if (clear == null && _session != null) {
@@ -1316,15 +1318,21 @@ class RelayController extends ChangeNotifier {
         } else {
           authFailures++;
           _emit('AUTHENTICATION_FAILED', 'Messaging',
-              'Rejected message seq ${m.seq} (bad tag / tampered)', ok: false);
+              'REJECTED message seq ${m.seq} (bad tag / tampered)', ok: false,
+              data: {'reason': msg});
         }
         _error('REJECTED message seq ${m.seq}: $msg');
         return;
       }
     }
     if (clear == null) {
+      // Usually a tampered key-confirmation: log it so the connection log does not stall silently.
       authFailures++;
-      _error('REJECTED message seq ${m.seq}: decryption failed');
+      final reason = nextErr ?? 'decryption failed';
+      _emit('AUTHENTICATION_FAILED', 'Messaging',
+          'REJECTED message seq ${m.seq} (bad tag / tampered)', ok: false,
+          data: {'reason': reason});
+      _error('REJECTED message seq ${m.seq}: $reason');
       return;
     }
     if (clear.isEmpty) {

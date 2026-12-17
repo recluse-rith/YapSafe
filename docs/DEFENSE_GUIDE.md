@@ -19,8 +19,8 @@ Plain-language walkthrough of the important parts so you can explain and defend 
 - `RelayController._onKey` — pinned-key enforcement (never silently overwritten).
 - `YSession.create` — derives the public session id with a separate HKDF label.
 - `Laboratory` (`crypto/lab.dart`) — isolated lab experiments using real crypto.
-- `relay_go/cmd/server` `getkey` — key directory (the optional `setattack` flag is
-  only for command-line relay demos; the app's Lab never uses it).
+- `relay_go/cmd/server` `getkey` — key directory (demo attacks are only enabled
+  with the relay's `-attack` command-line flag; the app's Lab never uses it).
 
 ## Questions you should be able to answer
 

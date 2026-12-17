@@ -168,3 +168,35 @@ default so a logged-in user cannot tamper with other sessions). The startup
 The YapSafe desktop client does **not** use `setattack`: the Security Lab runs
 self-contained local experiments with the real crypto code and never touches a
 live conversation.
+
+## YapSafe V2 additions
+
+- **Automatic session activation**: after `hello`/`reply`, each endpoint verifies
+  the peer's Ed25519 handshake signature, computes the X25519 shared secret, and
+  derives the directional AES-256-GCM keys plus the public session id with
+  domain-separated HKDF-SHA256. The initiator sends an encrypted empty
+  key-confirmation message; the responder verifies it under the new keys. Both
+  endpoints then mark the session secure automatically. There is no human SAS
+  code exchange and no `sas_confirm`/`sas_reject` wire type.
+- **Optional fingerprint verification**: persistent contact keys remain
+  trust-on-first-use. Users may independently compare the contact fingerprint and
+  mark it verified; this is optional and separate from session establishment.
+  The Security Center timeline distinguishes an encrypted session from
+  independently verified identity. Unexpected pinned-key changes stay blocked
+  until explicitly acknowledged.
+- **Manual rekey**: `rekey_req` carries `{session_id, request_id, signature}`
+  where the signature covers
+  `LP("YapSafe-v2|rekey_req") || LP(sid) || LP(request_id) || LP(from) || LP(to)`.
+  It is bound to the active session, single-use per request id, and followed by a
+  fresh `hello`/`reply` handshake plus automatic key confirmation. On activation
+  the old session keys are destroyed and its session id is retired.
+- **Inner encrypted payloads**: `YSession` plaintext may be UTF-8 text or a JSON
+  object with `kind`:
+  - `file_meta`: `{kind, transfer_id, name, size, sha256, chunks}`;
+  - `file_chunk`: `{kind, transfer_id, index, total, data}` (256 KiB raw chunks,
+    5 MiB max total, allowlisted extensions);
+  - `disappearing_text`: `{kind, msg_id, ttl_sec: 10, text}`;
+  - `disappearing_reveal`: `{kind, msg_id, session_id}`.
+  All are carried inside ordinary `msg` AEAD envelopes; the relay schema is
+  unchanged. File names and metadata are encrypted; recipients verify chunk
+  order/length/SHA-256 and must explicitly save files (never auto-open).

@@ -19,8 +19,11 @@ class _Timeout implements Exception {
   String toString() => 'Timeout: $m';
 }
 
-Future<void> waitFor(bool Function() cond, String what,
-    {int seconds = 20}) async {
+Future<void> waitFor(
+  bool Function() cond,
+  String what, {
+  int seconds = 20,
+}) async {
   final deadline = DateTime.now().add(Duration(seconds: seconds));
   while (!cond()) {
     if (DateTime.now().isAfter(deadline)) throw _Timeout('waiting for $what');
@@ -41,17 +44,31 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('yapsafe_it_');
     relayDir = '${Directory.current.path}/relay_go';
     final bin = '${tmp.path}/relay_server';
-    final build = await Process.run('go', ['build', '-o', bin, './cmd/server'],
-        workingDirectory: relayDir);
+    final build = await Process.run('go', [
+      'build',
+      '-o',
+      bin,
+      './cmd/server',
+    ], workingDirectory: relayDir);
     expect(build.exitCode, 0, reason: 'relay build failed: ${build.stderr}');
-    relay = await Process.start(
-        bin, ['-addr', ':$port', '-users', '${tmp.path}/users.json'],
-        workingDirectory: relayDir);
+    relay = await Process.start(bin, [
+      '-addr',
+      ':$port',
+      '-users',
+      '${tmp.path}/users.json',
+    ], workingDirectory: relayDir);
+    // Drain relay logs so a full stderr pipe cannot stall the server during
+    // large encrypted file transfers.
+    relay.stdout.drain<void>();
+    relay.stderr.drain<void>();
     var ok = false;
     for (var i = 0; i < 100 && !ok; i++) {
       try {
-        final s = await Socket.connect('localhost', port,
-            timeout: const Duration(milliseconds: 200));
+        final s = await Socket.connect(
+          'localhost',
+          port,
+          timeout: const Duration(milliseconds: 200),
+        );
         await s.close();
         ok = true;
       } catch (_) {
@@ -86,8 +103,11 @@ void main() {
   /// Connects both clients to the relay *without preselecting a peer*, then
   /// drives Alice's request through the automatic incoming path on Bob.
   Future<void> establish(
-      RelayController alice, RelayController bob, String bId,
-      {bool accept = true}) async {
+    RelayController alice,
+    RelayController bob,
+    String bId, {
+    bool accept = true,
+  }) async {
     // Bob connects first so the relay has his key in the directory.
     await bob.connect(server: server);
     await waitFor(() => bob.loggedIn, 'bob relay login');
@@ -104,8 +124,11 @@ void main() {
     expect(bob.incomingRequest!.from, alice.myId);
     if (accept) {
       bob.acceptRequest();
-      await waitFor(() => alice.secure && bob.secure, 'both secure',
-          seconds: 25);
+      await waitFor(
+        () => alice.secure && bob.secure,
+        'both secure',
+        seconds: 25,
+      );
     }
   }
 
@@ -123,7 +146,7 @@ void main() {
     await alice.sendText('should not be sent');
     expect(alice.messages, isEmpty);
     expect(alice.messagesEncrypted, 0);
-    expect(bob.messages, isEmpty);
+    expect(bob.messages.where((m) => m.kind == MsgKind.theirs), isEmpty);
 
     await alice.disconnect();
     await bob.disconnect();
@@ -134,7 +157,10 @@ void main() {
 
     // Bob has never connected: Alice can tell he is unavailable.
     await alice.connect(server: server);
-    await waitFor(() => alice.loggedIn && alice.presenceLoaded, 'alice presence');
+    await waitFor(
+      () => alice.loggedIn && alice.presenceLoaded,
+      'alice presence',
+    );
     expect(alice.onlinePeers.contains(bId), false);
     await alice.requestSession(bId);
     expect(alice.status, contains('waiting'));
@@ -145,140 +171,180 @@ void main() {
     // request resumes automatically (no exception/popup was raised).
     await bob.connect(server: server);
     await waitFor(() => bob.loggedIn && bob.presenceLoaded, 'bob presence');
-    await waitFor(() => alice.onlinePeers.contains(bId), 'alice sees bob online');
+    await waitFor(
+      () => alice.onlinePeers.contains(bId),
+      'alice sees bob online',
+    );
     expect(bob.onlinePeers.contains(aId), true);
     await waitFor(() => !alice.waitingForPeerOnline, 'request resumes');
-    await waitFor(() => alice.needsVerification || alice.awaitingApproval,
-        'pending request continues');
+    await waitFor(
+      () => alice.needsVerification || alice.awaitingApproval,
+      'pending request continues',
+    );
 
     // Bob leaves: Alice receives the offline presence update.
     await bob.disconnect();
-    await waitFor(() => !alice.onlinePeers.contains(bId), 'alice sees bob offline');
+    await waitFor(
+      () => !alice.onlinePeers.contains(bId),
+      'alice sees bob offline',
+    );
     expect(alice.status, isNotNull);
 
     await alice.disconnect();
   });
 
-  test('a request made while the peer was offline is delivered when they connect',
-      () async {
-    final (alice, bob, aId, bId) = await pair();
-    expect(bId.compareTo(aId), greaterThan(0),
-        reason: 'bob must be the alphabetically larger ID for this regression');
+  test(
+    'a request made while the peer was offline is delivered when they connect',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      expect(
+        bId.compareTo(aId),
+        greaterThan(0),
+        reason: 'bob must be the alphabetically larger ID for this regression',
+      );
 
-    // Bob connects while Alice is offline. He has never verified her key yet.
-    await bob.connect(server: server);
-    await waitFor(() => bob.loggedIn && bob.presenceLoaded, 'bob presence');
-    await bob.requestSession(aId);
-    expect(bob.waitingForPeerOnline, true);
-    expect(bob.status, contains('waiting'));
-    expect(bob.secure, false);
+      // Bob connects while Alice is offline. He has never verified her key yet.
+      await bob.connect(server: server);
+      await waitFor(() => bob.loggedIn && bob.presenceLoaded, 'bob presence');
+      await bob.requestSession(aId);
+      expect(bob.waitingForPeerOnline, true);
+      expect(bob.status, contains('waiting'));
+      expect(bob.secure, false);
 
-    // Alice finally connects. Bob's pending request must reach her without him
-    // clicking anything again.
-    await alice.connect(server: server);
-    await waitFor(() => alice.incomingRequest != null,
-        'alice receives the pending request', seconds: 25);
-    expect(alice.incomingRequest!.from, bId);
-    expect(alice.incomingRequest!.signatureValid, true);
-    await waitFor(() => bob.waitingForPeerOnline == false, 'bob stops waiting');
-    // Bob is warned that Alice's fingerprint is not verified, but his request
-    // was still delivered (no extra click required).
-    expect(bob.needsVerification, true);
+      // Alice finally connects. Bob's pending request must reach her without him
+      // clicking anything again.
+      await alice.connect(server: server);
+      await waitFor(
+        () => alice.incomingRequest != null,
+        'alice receives the pending request',
+        seconds: 25,
+      );
+      expect(alice.incomingRequest!.from, bId);
+      expect(alice.incomingRequest!.signatureValid, true);
+      await waitFor(
+        () => bob.waitingForPeerOnline == false,
+        'bob stops waiting',
+      );
+      // Bob is warned that Alice's fingerprint is not verified, but his request
+      // was still delivered (no extra click required).
+      expect(bob.needsVerification, true);
 
-    alice.acceptRequest();
-    await waitFor(() => alice.secure && bob.secure, 'both secure after resume');
-    await bob.sendText('resumed after coming online');
-    await waitFor(
-        () => alice.messages.any((m) => m.text == 'resumed after coming online'),
-        'message in resumed session');
+      alice.acceptRequest();
+      await waitFor(
+        () => alice.secure && bob.secure,
+        'both secure after resume',
+      );
+      await bob.sendText('resumed after coming online');
+      await waitFor(
+        () =>
+            alice.messages.any((m) => m.text == 'resumed after coming online'),
+        'message in resumed session',
+      );
 
-    await alice.disconnect();
-    await bob.disconnect();
-  });
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
 
-  test('automatic request, approval and bidirectional encrypted chat',
-      () async {
-    final (alice, bob, aId, bId) = await pair();
-    await establish(alice, bob, bId);
-    expect(bob.messagesEncrypted, 0);
+  test(
+    'automatic request, approval and bidirectional encrypted chat',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      expect(bob.messagesEncrypted, 0);
 
-    await alice.sendText('hello bob (alice)');
-    await waitFor(
+      await alice.sendText('hello bob (alice)');
+      await waitFor(
         () => bob.messages.any((m) => m.text == 'hello bob (alice)'),
-        'bob receives msg');
-    await bob.sendText('hello alice (bob)');
-    await waitFor(
+        'bob receives msg',
+      );
+      await bob.sendText('hello alice (bob)');
+      await waitFor(
         () => alice.messages.any((m) => m.text == 'hello alice (bob)'),
-        'alice receives msg');
-    expect(alice.messagesDecrypted, greaterThanOrEqualTo(1));
-    expect(bob.messagesDecrypted, greaterThanOrEqualTo(1));
-    expect(alice.sessionId, bob.sessionId);
-    expect(alice.sessionId!.length, 32);
+        'alice receives msg',
+      );
+      expect(alice.messagesDecrypted, greaterThanOrEqualTo(1));
+      expect(bob.messagesDecrypted, greaterThanOrEqualTo(1));
+      expect(alice.sessionId, bob.sessionId);
+      expect(alice.sessionId!.length, 32);
 
-    await alice.disconnect();
-    await bob.disconnect();
-  });
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
 
-  test('rejecting a request prevents the session without dropping the relay',
-      () async {
-    final (alice, bob, aId, bId) = await pair();
-    await establish(alice, bob, bId, accept: false);
-    bob.rejectRequest();
-    await waitFor(() => alice.awaitingApproval == false, 'reject delivered',
-        seconds: 10);
-    await Future.delayed(const Duration(milliseconds: 300));
-    expect(alice.secure, false);
-    expect(bob.secure, false);
-    expect(alice.connected, true);
-    expect(bob.connected, true);
-    await alice.disconnect();
-    await bob.disconnect();
-  });
+  test(
+    'rejecting a request prevents the session without dropping the relay',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId, accept: false);
+      bob.rejectRequest();
+      await waitFor(
+        () => alice.awaitingApproval == false,
+        'reject delivered',
+        seconds: 10,
+      );
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(alice.secure, false);
+      expect(bob.secure, false);
+      expect(alice.connected, true);
+      expect(bob.connected, true);
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
 
-  test('Alice-initiated termination ends both sides and blocks old packets',
-      () async {
-    final (alice, bob, aId, bId) = await pair();
-    await establish(alice, bob, bId);
-    final sid = alice.sessionId!;
-    final beforeChat = bob.messages
-        .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
-        .length;
+  test(
+    'Alice-initiated termination ends both sides and blocks old packets',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      final sid = alice.sessionId!;
+      final beforeChat = bob.messages
+          .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
+          .length;
 
-    await alice.endSession();
-    await waitFor(() => bob.sessionEnded && !bob.secure,
-        'bob sees the authenticated termination');
-    expect(alice.secure, false);
-    expect(alice.sessionEnded, true);
-    expect(bob.sessionEndNotice, contains('ended'));
-    expect(bob.sessionId, isNull);
+      await alice.endSession();
+      await waitFor(
+        () => bob.sessionEnded && !bob.secure,
+        'bob sees the authenticated termination',
+      );
+      expect(alice.secure, false);
+      expect(alice.sessionEnded, true);
+      expect(bob.sessionEndNotice, contains('ended'));
+      expect(bob.sessionId, isNull);
 
-    // Messaging is disabled locally and no packet can be sent.
-    await bob.sendText('after termination');
-    await Future.delayed(const Duration(milliseconds: 300));
-    expect(bob.messagesEncrypted, 0);
-    expect(bob.messages.where((m) => m.text == 'after termination'), isEmpty);
-    expect(
+      // Messaging is disabled locally and no packet can be sent.
+      await bob.sendText('after termination');
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(bob.messagesEncrypted, 0);
+      expect(bob.messages.where((m) => m.text == 'after termination'), isEmpty);
+      expect(
         bob.messages
             .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
             .length,
-        beforeChat);
+        beforeChat,
+      );
 
-    // Both remain connected to the relay.
-    expect(alice.connected, true);
-    expect(bob.connected, true);
-    expect(sid.length, 32);
+      // Both remain connected to the relay.
+      expect(alice.connected, true);
+      expect(bob.connected, true);
+      expect(sid.length, 32);
 
-    await alice.disconnect();
-    await bob.disconnect();
-  });
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
 
   test('Bob-initiated termination disables Alice messaging', () async {
     final (alice, bob, aId, bId) = await pair();
     await establish(alice, bob, bId);
 
     await bob.endSession();
-    await waitFor(() => alice.sessionEnded && !alice.secure,
-        'alice sees termination');
+    await waitFor(
+      () => alice.sessionEnded && !alice.secure,
+      'alice sees termination',
+    );
     expect(bob.secure, false);
     await alice.sendText('ignored');
     await Future.delayed(const Duration(milliseconds: 300));
@@ -306,8 +372,10 @@ void main() {
     expect(sid2, isNot(sid1));
     expect(sid2, bob.sessionId);
     await alice.sendText('fresh session');
-    await waitFor(() => bob.messages.any((m) => m.text == 'fresh session'),
-        'fresh session message');
+    await waitFor(
+      () => bob.messages.any((m) => m.text == 'fresh session'),
+      'fresh session message',
+    );
 
     await alice.disconnect();
     await bob.disconnect();
@@ -319,12 +387,14 @@ void main() {
     final sid1 = alice.sessionId!;
 
     // Attacker/relay captured a valid termination notice for session 1.
-    final oldSig = await alice.identity!.sign(concat([
-      lpStr(labelSessionEnd),
-      lp(hexToBytes(sid1)),
-      lpStr(aId),
-      lpStr(bId),
-    ]));
+    final oldSig = await alice.identity!.sign(
+      concat([
+        lpStr(labelSessionEnd),
+        lp(hexToBytes(sid1)),
+        lpStr(aId),
+        lpStr(bId),
+      ]),
+    );
     final oldNotice = {'session_id': sid1, 'signature': b64(oldSig)};
 
     await alice.endSession();
@@ -343,57 +413,89 @@ void main() {
     await Future.delayed(const Duration(milliseconds: 200));
     expect(bob.secure, true, reason: 'old termination must not end session 2');
     expect(bob.sessionId, sid2);
-    expect(
-        bob.events.any((e) => e.type == 'STALE_TERMINATION_IGNORED'), true);
+    expect(bob.events.any((e) => e.type == 'STALE_TERMINATION_IGNORED'), true);
 
     // A correctly signed notice for the *current* session still works.
-    final sid2Sig = await alice.identity!.sign(concat([
-      lpStr(labelSessionEnd),
-      lp(hexToBytes(sid2)),
-      lpStr(aId),
-      lpStr(bId),
-    ]));
-    await bob.handleSessionEnd(
-        aId, {'session_id': sid2, 'signature': b64(sid2Sig)});
+    final sid2Sig = await alice.identity!.sign(
+      concat([
+        lpStr(labelSessionEnd),
+        lp(hexToBytes(sid2)),
+        lpStr(aId),
+        lpStr(bId),
+      ]),
+    );
+    await bob.handleSessionEnd(aId, {
+      'session_id': sid2,
+      'signature': b64(sid2Sig),
+    });
     await waitFor(() => !bob.secure, 'current termination accepted');
 
     await alice.disconnect();
     await bob.disconnect();
   });
 
-  test('a changed relay key never silently replaces a pinned identity',
-      () async {
-    final (alice, bob, aId, bId) = await pair();
-    await establish(alice, bob, bId);
-    final pinned = List<int>.of(alice.contacts[bId]!);
-    final attacker = await Identity.generate(bId);
-    expect(attacker.publicKey, isNot(pinned));
-    final sessionBefore = bob.sessionId;
+  test(
+    'a changed relay key never silently replaces a pinned identity',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      final pinned = List<int>.of(alice.contacts[bId]!);
+      final attacker = await Identity.generate(bId);
+      expect(attacker.publicKey, isNot(pinned));
+      final sessionBefore = bob.sessionId;
 
-    await alice.handleKeyMessage(bId, b64(attacker.publicKey));
-    expect(alice.contacts[bId], equals(pinned),
-        reason: 'pinned key must be preserved');
-    expect(alice.identityChangePeer, bId);
-    expect(alice.pendingKeyReplacement[bId], equals(attacker.publicKey));
-    expect(alice.verifiedPeers.contains(bId), true);
-    expect(alice.sessionId, isNotNull,
-        reason: 'an authenticated live session is not broken by a directory change');
-    expect(sessionBefore, bob.sessionId);
+      await alice.handleKeyMessage(bId, b64(attacker.publicKey));
+      expect(
+        alice.contacts[bId],
+        equals(pinned),
+        reason: 'pinned key must be preserved',
+      );
+      expect(alice.identityChangePeer, bId);
+      expect(alice.pendingKeyReplacement[bId], equals(attacker.publicKey));
+      expect(alice.verifiedPeers.contains(bId), true);
+      expect(
+        alice.sessionId,
+        isNotNull,
+        reason:
+            'an authenticated live session is not broken by a directory change',
+      );
+      expect(sessionBefore, bob.sessionId);
+      expect(alice.trustState(bId), 'changed');
+      expect(alice.events.any((e) => e.type == 'IDENTITY_KEY_CHANGED'), true);
 
-    // End the live session, then confirm a new one is blocked until the
-    // changed fingerprint is explicitly verified.
-    await alice.endSession();
-    await waitFor(() => bob.sessionEnded, 'session ended');
-    await expectLater(alice.requestSession(bId), throwsException);
+      // End the live session, then confirm a new one is blocked until the
+      // changed fingerprint is explicitly verified.
+      await alice.endSession();
+      await waitFor(() => bob.sessionEnded, 'session ended');
+      await expectLater(alice.requestSession(bId), throwsException);
 
-    // Explicit verification applies the replacement.
-    await alice.trustReplacementKey();
-    expect(alice.contacts[bId], equals(attacker.publicKey));
-    expect(alice.identityChangePeer, isNull);
+      // Rejecting keeps the pinned identity and discards the replacement.
+      alice.rejectIdentityChange();
+      expect(alice.contacts[bId], equals(pinned));
+      expect(alice.pendingKeyReplacement.containsKey(bId), false);
+      expect(alice.identityChangePeer, isNull);
+      expect(
+        alice.events.any((e) => e.type == 'IDENTITY_CHANGE_REJECTED'),
+        true,
+      );
+      // Re-presenting the changed key triggers the warning again.
+      await alice.handleKeyMessage(bId, b64(attacker.publicKey));
+      expect(alice.identityChangePeer, bId);
 
-    await alice.disconnect();
-    await bob.disconnect();
-  });
+      // Explicit verification applies the replacement.
+      await alice.trustReplacementKey();
+      expect(alice.contacts[bId], equals(attacker.publicKey));
+      expect(alice.identityChangePeer, isNull);
+      expect(alice.trustState(bId), 'verified');
+      expect(
+        alice.events.any((e) => e.type == 'IDENTITY_CHANGE_ACCEPTED'),
+        true,
+      );
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
 
   test('sending is blocked while the peer is unavailable', () async {
     final (alice, bob, aId, bId) = await pair();
@@ -410,10 +512,11 @@ void main() {
     await alice.sendText('cannot be delivered');
     expect(alice.messagesEncrypted, before);
     expect(
-        alice.messages
-            .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
-            .length,
-        chatBefore);
+      alice.messages
+          .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
+          .length,
+      chatBefore,
+    );
 
     await alice.disconnect();
   });
@@ -423,12 +526,21 @@ void main() {
     await establish(alice, bob, bId);
 
     await alice.sendText('capture me');
-    await waitFor(() => bob.messages.any((m) => m.text == 'capture me'),
-        'bob receives packet');
+    await waitFor(
+      () => bob.messages.any((m) => m.text == 'capture me'),
+      'bob receives packet',
+    );
     // Reconstruct the exact encrypted packet from the receiver's inspector.
-    final ins = bob.messages.firstWhere((m) => m.text == 'capture me').inspector!;
-    final packet = EncryptedMsg(aId, bId, ins.seq, ins.nonce,
-        unb64(ins.ciphertextB64));
+    final ins = bob.messages
+        .firstWhere((m) => m.text == 'capture me')
+        .inspector!;
+    final packet = EncryptedMsg(
+      aId,
+      bId,
+      ins.seq,
+      ins.nonce,
+      unb64(ins.ciphertextB64),
+    );
 
     await alice.endSession();
     await waitFor(() => bob.sessionEnded, 'session terminated');
@@ -439,35 +551,431 @@ void main() {
         .length;
     await bob.handleEncryptedMessage(packet);
     await Future.delayed(const Duration(milliseconds: 300));
-    expect(bob.messagesDecrypted, decryptedBefore,
-        reason: 'no packet may decrypt after termination');
     expect(
-        bob.messages
-            .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
-            .length,
-        chatBefore);
-    expect(bob.messages.any((m) => m.text == 'capture me'), true,
-        reason: 'only the original message is present');
+      bob.messagesDecrypted,
+      decryptedBefore,
+      reason: 'no packet may decrypt after termination',
+    );
+    expect(
+      bob.messages
+          .where((m) => m.kind == MsgKind.mine || m.kind == MsgKind.theirs)
+          .length,
+      chatBefore,
+    );
+    expect(
+      bob.messages.any((m) => m.text == 'capture me'),
+      true,
+      reason: 'only the original message is present',
+    );
 
     await alice.disconnect();
     await bob.disconnect();
   });
 
-  test('repeated legitimate plaintext is accepted; duplicated packet rejected',
-      () async {
-    final (alice, bob, aId, bId) = await pair();
-    await establish(alice, bob, bId);
+  test(
+    'repeated legitimate plaintext is accepted; duplicated packet rejected',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
 
-    await alice.sendText('Hello');
-    await alice.sendText('Hello');
-    await waitFor(
+      await alice.sendText('Hello');
+      await alice.sendText('Hello');
+      await waitFor(
+        () => bob.messages.where((m) => m.text == 'Hello').length >= 2,
+        'both repeated plaintexts accepted',
+      );
+      expect(bob.replayRejected, 0);
+      expect(bob.messagesDecrypted, greaterThanOrEqualTo(2));
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+  test(
+    'session activates automatically after approval and cryptographic checks',
+    () async {
+      final (alice, bob, _, bId) = await pair();
+      await bob.connect(server: server);
+      await waitFor(() => bob.loggedIn, 'bob login');
+      await alice.connect(server: server);
+      await waitFor(() => alice.loggedIn, 'alice login');
+      await alice.requestSession(bId);
+      await waitFor(() => alice.needsVerification, 'alice fingerprint');
+      await alice.verifyPeer();
+      await waitFor(() => bob.incomingRequest != null, 'bob popup');
+      expect(alice.secure, false);
+      expect(bob.secure, false);
+
+      await alice.sendText('blocked before approval');
+      expect(alice.messagesEncrypted, 0);
+      expect(bob.messages.where((m) => m.kind == MsgKind.theirs), isEmpty);
+
+      bob.acceptRequest();
+      await waitFor(
+        () => alice.secure && bob.secure,
+        'automatic session after cryptographic checks',
+        seconds: 25,
+      );
+      expect(alice.sessionId, bob.sessionId);
+      expect(alice.events.any((e) => e.type == 'SESSION_ESTABLISHED'), true);
+      expect(bob.events.any((e) => e.type == 'SESSION_ESTABLISHED'), true);
+      expect(
+        alice.events.any(
+          (e) =>
+              e.type.startsWith('VERIFICATION_') || e.type.startsWith('SAS_'),
+        ),
+        false,
+      );
+      expect(
+        bob.events.any(
+          (e) =>
+              e.type.startsWith('VERIFICATION_') || e.type.startsWith('SAS_'),
+        ),
+        false,
+      );
+
+      await alice.sendText('after automatic checks');
+      await waitFor(
+        () => bob.messages.any((m) => m.text == 'after automatic checks'),
+        'message after automatic checks',
+      );
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'manual session rekeying rotates keys without identity warnings',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      final sid1 = alice.sessionId!;
+      final pinnedAlice = List<int>.of(alice.contacts[bId]!);
+      final eventsBefore = alice.events.length;
+
+      // Forged and stale rekey requests are rejected before any state change.
+      final before = bob.authFailures;
+      final sid2 = hex(randomBytes(16));
+      await bob.handleRekeyReq(aId, {
+        'session_id': sid1,
+        'request_id': hex(randomBytes(16)),
+        'signature': b64(randomBytes(64)),
+      });
+      await bob.handleRekeyReq(aId, {
+        'session_id': sid2,
+        'request_id': hex(randomBytes(16)),
+        'signature': b64(randomBytes(64)),
+      });
+      expect(bob.authFailures, greaterThanOrEqualTo(before + 2));
+      expect(bob.rekeyInProgress, false);
+
+      await alice.requestRekey();
+      await waitFor(
         () =>
-            bob.messages.where((m) => m.text == 'Hello').length >= 2,
-        'both repeated plaintexts accepted');
-    expect(bob.replayRejected, 0);
-    expect(bob.messagesDecrypted, greaterThanOrEqualTo(2));
+            alice.secure &&
+            bob.secure &&
+            alice.sessionId != sid1 &&
+            bob.sessionId == alice.sessionId,
+        'rekeyed session',
+      );
+      final newSid = alice.sessionId!;
+      expect(newSid, isNot(sid1));
+      expect(alice.sessionRenewals, 1);
+      expect(bob.sessionRenewals, 1);
+      expect(alice.rekeyInProgress, false);
+      expect(alice.contacts[bId], equals(pinnedAlice));
+      expect(
+        alice.events
+            .skip(eventsBefore)
+            .any((e) => e.type == 'SESSION_REKEY_STARTED'),
+        true,
+      );
+      expect(
+        alice.events.skip(eventsBefore).any((e) => e.type == 'SESSION_REKEYED'),
+        true,
+      );
+      expect(
+        alice.events
+            .skip(eventsBefore)
+            .any((e) => e.type == 'IDENTITY_KEY_CHANGED'),
+        false,
+        reason: 'rekey must never be treated as an identity change',
+      );
 
-    await alice.disconnect();
-    await bob.disconnect();
-  });
+      await alice.sendText('after rekey');
+      await waitFor(
+        () => bob.messages.any((m) => m.text == 'after rekey'),
+        'message after rekey',
+      );
+
+      // An old-session termination notice cannot end the rekeyed session.
+      final oldSig = await alice.identity!.sign(
+        concat([
+          lpStr(labelSessionEnd),
+          lp(hexToBytes(sid1)),
+          lpStr(aId),
+          lpStr(bId),
+        ]),
+      );
+      await bob.handleSessionEnd(aId, {
+        'session_id': sid1,
+        'signature': b64(oldSig),
+      });
+      await Future.delayed(const Duration(milliseconds: 100));
+      expect(bob.secure, true);
+      expect(bob.sessionId, newSid);
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'encrypted file sharing rejects invalid files and transfers verified chunks',
+    () async {
+      expect(sanitizeFileName('../../evil.txt'), 'evil.txt');
+      expect(sanitizeFileName(r'..\..\a.pdf'), 'a.pdf');
+      expect(sanitizeFileName('bad\x00name\u0007.txt'), 'badname.txt');
+
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+
+      await expectLater(
+        alice.sendFile(name: 'malware.exe', bytes: [1, 2, 3]),
+        throwsException,
+      );
+      await expectLater(
+        alice.sendFile(
+          name: 'big.txt',
+          bytes: List<int>.filled(maxFileBytes + 1, 1),
+        ),
+        throwsException,
+      );
+      await expectLater(
+        alice.sendFile(name: 'empty.txt', bytes: []),
+        throwsException,
+      );
+
+      final content = List<int>.generate(600 * 1024, (i) => (i * 31) % 256);
+      var senderProgress = false;
+      var receiverProgress = false;
+      var senderLabel = false;
+      var receiverLabel = false;
+      void observeProgress() {
+        for (final p in alice.transferProgress.entries) {
+          if (p.value > 0 && p.value < 1) senderProgress = true;
+          if (alice.transferLabels[p.key] == 'Sending encrypted-notes.txt') {
+            senderLabel = true;
+          }
+        }
+        for (final p in bob.transferProgress.entries) {
+          if (p.value > 0 && p.value < 1) receiverProgress = true;
+          if (bob.transferLabels[p.key] == 'Receiving encrypted-notes.txt') {
+            receiverLabel = true;
+          }
+        }
+      }
+
+      alice.addListener(observeProgress);
+      bob.addListener(observeProgress);
+      try {
+        await alice.sendFile(name: '../../encrypted-notes.txt', bytes: content);
+        await waitFor(
+          () => bob.messages.any((m) => m.isFile && !m.revealed),
+          'bob receives verified file',
+        );
+      } finally {
+        alice.removeListener(observeProgress);
+        bob.removeListener(observeProgress);
+      }
+      expect(senderProgress, true);
+      expect(receiverProgress, true);
+      expect(senderLabel, true);
+      expect(receiverLabel, true);
+      final received = bob.messages.firstWhere((m) => m.isFile);
+      expect(received.fileName, 'encrypted-notes.txt');
+      expect(received.fileSize, content.length);
+      expect(received.fileSha256, alice.messages.last.fileSha256);
+      expect(received.fileBytes, equals(content));
+      expect(alice.transferProgress, isEmpty);
+      expect(alice.transferLabels, isEmpty);
+      expect(bob.transferProgress, isEmpty);
+      expect(bob.transferLabels, isEmpty);
+
+      final outDir = await Directory.systemTemp.createTemp('yapsafe_save_');
+      final dest = '${outDir.path}/saved.txt';
+      await bob.saveReceivedFile(received.msgId, dest);
+      expect(await File(dest).readAsBytes(), equals(content));
+      expect(received.fileSaved, true);
+      await outDir.delete(recursive: true);
+
+      // After session termination file sending is refused.
+      await alice.endSession();
+      await waitFor(() => bob.sessionEnded, 'session ended');
+      await expectLater(
+        alice.sendFile(name: 'after.txt', bytes: [1]),
+        throwsException,
+      );
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'a partial file transfer aborts cleanly when the session ends',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      final content = List<int>.filled(5 * 1024 * 1024 - 1, 7);
+      final send = alice.sendFile(name: 'large.txt', bytes: content);
+      await alice.endSession();
+      await send;
+      await waitFor(() => bob.sessionEnded, 'bob session ended');
+      expect(bob.messages.where((m) => m.isFile), isEmpty);
+      expect(alice.transferProgress, isEmpty);
+      expect(alice.transferLabels, isEmpty);
+      expect(bob.transferLabels, isEmpty);
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'disappearing messages stay concealed until authenticated reveal and expire',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      alice.disappearingTtl = const Duration(milliseconds: 400);
+      bob.disappearingTtl = const Duration(milliseconds: 400);
+
+      await alice.sendText('temporary secret', disappearing: true);
+      await waitFor(
+        () => bob.messages.any((m) => m.disappearing),
+        'bob receives secret',
+      );
+      final received = bob.messages.firstWhere((m) => m.disappearing);
+      final sent = alice.messages.firstWhere((m) => m.disappearing);
+      expect(received.disappearing, true);
+      expect(
+        received.revealed,
+        false,
+        reason: 'recipient must not see plaintext before clicking reveal',
+      );
+      expect(received.revealedAt, isNull);
+      expect(
+        sent.revealedAt,
+        isNull,
+        reason: 'sender countdown starts only after authenticated reveal',
+      );
+
+      // Timer must not start merely on arrival.
+      await Future.delayed(const Duration(milliseconds: 550));
+      expect(received.expired, false);
+      expect(received.revealedAt, isNull);
+
+      // A reveal bound to another session is rejected.
+      final authBefore = bob.authFailures;
+      final sid = bob.sessionId!;
+      bob.handleRevealPayload({
+        'msg_id': received.msgId,
+        'session_id': '00' * 16,
+      });
+      expect(bob.authFailures, authBefore + 1);
+      expect(received.revealedAt, isNull);
+
+      await bob.revealMessage(received.msgId);
+      expect(received.revealed, true);
+      expect(received.revealedAt, isNotNull);
+      final revealedAt = received.revealedAt;
+      await waitFor(
+        () => sent.revealedAt != null,
+        'sender receives authenticated reveal',
+      );
+
+      // Repeated clicks / duplicate reveal cannot restart the countdown.
+      await bob.revealMessage(received.msgId);
+      bob.handleRevealPayload({'msg_id': received.msgId, 'session_id': sid});
+      expect(received.revealedAt, revealedAt);
+      final senderRevealedAt = sent.revealedAt;
+
+      await waitFor(
+        () => received.expired && sent.expired,
+        'both expire',
+        seconds: 5,
+      );
+      expect(received.text, isEmpty);
+      expect(sent.text, isEmpty);
+      expect(sent.revealedAt, senderRevealedAt);
+
+      // Ordinary messages remain permanent by default.
+      await alice.sendText('permanent hello');
+      await waitFor(
+        () => bob.messages.any((m) => m.text == 'permanent hello'),
+        'permanent message',
+      );
+      final normal = bob.messages.firstWhere(
+        (m) => m.text == 'permanent hello',
+      );
+      expect(normal.disappearing, false);
+      await Future.delayed(const Duration(milliseconds: 550));
+      expect(normal.expired, false);
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'unread counts ignore rejected packets and stay separate from reveal',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      bob.clearUnread();
+      expect(bob.unreadCounts[bob.peerId] ?? 0, 0);
+
+      // A rejected/tampered packet must not inflate unread counters.
+      final before = bob.authFailures;
+      await bob.handleEncryptedMessage(
+        EncryptedMsg(
+          aId,
+          bId,
+          999999,
+          List<int>.filled(12, 1),
+          List<int>.filled(40, 2),
+        ),
+      );
+      expect(bob.authFailures, greaterThan(before));
+      expect(bob.unreadCounts[bob.peerId] ?? 0, 0);
+
+      await alice.sendText('unread message');
+      await waitFor(
+        () => (bob.unreadCounts[bob.peerId] ?? 0) == 1,
+        'unread increments on authenticated message',
+      );
+      expect(bob.firstUnreadMsgId[bob.peerId], isNotNull);
+      bob.clearUnread();
+      expect(bob.unreadCounts[bob.peerId] ?? 0, 0);
+      expect(bob.firstUnreadMsgId[bob.peerId], isNull);
+
+      // Marking a disappearing message read never starts its reveal timer.
+      await alice.sendText('concealed unread', disappearing: true);
+      await waitFor(
+        () => (bob.unreadCounts[bob.peerId] ?? 0) == 1,
+        'unread increments for disappearing message',
+      );
+      final dm = bob.messages.firstWhere((m) => m.disappearing);
+      expect(dm.revealed, false);
+      expect(dm.revealedAt, isNull);
+      bob.clearUnread();
+      expect(bob.unreadCounts[bob.peerId] ?? 0, 0);
+      expect(dm.revealed, false);
+      expect(dm.revealedAt, isNull);
+      expect(dm.expired, false);
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
 }

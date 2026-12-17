@@ -29,3 +29,11 @@ relay_go/*.key
 relay_go/*-contacts.json
 relay_go/relay-users.json
 *.key
+
+# Local runtime secrets / identity material / optional python helper
+yapsafe/
+relay_go/verified-*.json
+*.seed
+.venv/
+venv/
+__pycache__/

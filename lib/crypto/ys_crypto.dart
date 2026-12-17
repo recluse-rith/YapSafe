@@ -54,7 +54,12 @@ List<int> lp(List<int> bytes) {
 List<int> lpStr(String s) => lp(utf8.encode(s));
 
 // HKDF-SHA256, identical to the Go implementation in handshake.go.
-List<int> hkdfSha256(List<int> secret, List<int> salt, List<int> info, int length) {
+List<int> hkdfSha256(
+  List<int> secret,
+  List<int> salt,
+  List<int> info,
+  int length,
+) {
   final prk = crypto.Hmac(crypto.sha256, salt).convert(secret).bytes;
   final out = <int>[];
   var t = <int>[];
@@ -99,7 +104,9 @@ class Identity {
   }
 
   Future<Map<String, dynamic>> signLogin(List<int> challenge) async {
-    final sig = await sign(concat([utf8.encode(labelLogin), challenge, utf8.encode(id)]));
+    final sig = await sign(
+      concat([utf8.encode(labelLogin), challenge, utf8.encode(id)]),
+    );
     return {'public_key': b64(publicKey), 'signature': b64(sig)};
   }
 
@@ -114,13 +121,19 @@ String fingerprintOf(List<int> publicKey) {
   return hexSpaced(sum.sublist(0, 16));
 }
 
-Future<bool> verifyEd25519(List<int> publicKey, List<int> message, List<int> signature) async {
+Future<bool> verifyEd25519(
+  List<int> publicKey,
+  List<int> message,
+  List<int> signature,
+) async {
   if (publicKey.length != 32 || signature.length != 64) return false;
   try {
     return await Ed25519().verify(
       message,
-      signature: Signature(signature,
-          publicKey: SimplePublicKey(publicKey, type: KeyPairType.ed25519)),
+      signature: Signature(
+        signature,
+        publicKey: SimplePublicKey(publicKey, type: KeyPairType.ed25519),
+      ),
     );
   } catch (_) {
     return false;
@@ -135,15 +148,19 @@ class HandshakeMsg {
   final List<int> ephPub, sig;
   HandshakeMsg(this.from, this.to, this.ephPub, this.sig);
 
-  Map<String, dynamic> toJson() =>
-      {'from': from, 'to': to, 'eph_pub': b64(ephPub), 'signature': b64(sig)};
+  Map<String, dynamic> toJson() => {
+    'from': from,
+    'to': to,
+    'eph_pub': b64(ephPub),
+    'signature': b64(sig),
+  };
 
   factory HandshakeMsg.fromJson(Map<String, dynamic> j) => HandshakeMsg(
-        j['from'] as String,
-        j['to'] as String,
-        unb64(j['eph_pub'] as String),
-        unb64(j['signature'] as String),
-      );
+    j['from'] as String,
+    j['to'] as String,
+    unb64(j['eph_pub'] as String),
+    unb64(j['signature'] as String),
+  );
 }
 
 class HandshakeException implements Exception {
@@ -161,29 +178,45 @@ class Initiator {
   bool _done = false;
   Initiator(this.me, this.peerId, this.eph, this.ephPub);
 
-  static Future<(Initiator, HandshakeMsg)> start(Identity me, String peerId) async {
+  static Future<(Initiator, HandshakeMsg)> start(
+    Identity me,
+    String peerId,
+  ) async {
     final eph = await X25519().newKeyPair();
     final ephPub = (await eph.extractPublicKey()).bytes;
-    final sig = await me.sign(concat([utf8.encode(labelInit), ephPub, utf8.encode(peerId)]));
+    final sig = await me.sign(
+      concat([utf8.encode(labelInit), ephPub, utf8.encode(peerId)]),
+    );
     return (
       Initiator(me, peerId, eph, ephPub),
       HandshakeMsg(me.id, peerId, ephPub, sig),
     );
   }
 
-  Future<YSession> finish(Map<String, List<int>> contacts, HandshakeMsg reply) async {
+  Future<YSession> finish(
+    Map<String, List<int>> contacts,
+    HandshakeMsg reply,
+  ) async {
     if (_done) throw HandshakeException('handshake already finished');
     if (reply.from != peerId || reply.to != me.id) {
       throw HandshakeException('message is not addressed to me');
     }
     final peerKey = contacts[reply.from];
     if (peerKey == null) {
-      throw HandshakeException('peer is not a trusted contact: "${reply.from}"');
+      throw HandshakeException(
+        'peer is not a trusted contact: "${reply.from}"',
+      );
     }
     final ok = await verifyEd25519(
-        peerKey,
-        concat([utf8.encode(labelResp), reply.ephPub, utf8.encode(me.id), ephPub]),
-        reply.sig);
+      peerKey,
+      concat([
+        utf8.encode(labelResp),
+        reply.ephPub,
+        utf8.encode(me.id),
+        ephPub,
+      ]),
+      reply.sig,
+    );
     if (!ok) throw HandshakeException('handshake signature is invalid');
 
     final shared = await X25519().sharedSecretKey(
@@ -209,7 +242,10 @@ class RespondResult {
 }
 
 Future<RespondResult> respond(
-    Identity me, Map<String, List<int>> contacts, HandshakeMsg hello) async {
+  Identity me,
+  Map<String, List<int>> contacts,
+  HandshakeMsg hello,
+) async {
   if (hello.to != me.id) {
     throw HandshakeException('message is not addressed to me');
   }
@@ -218,15 +254,22 @@ Future<RespondResult> respond(
     throw HandshakeException('peer is not a trusted contact: "${hello.from}"');
   }
   final ok = await verifyEd25519(
-      peerKey,
-      concat([utf8.encode(labelInit), hello.ephPub, utf8.encode(me.id)]),
-      hello.sig);
+    peerKey,
+    concat([utf8.encode(labelInit), hello.ephPub, utf8.encode(me.id)]),
+    hello.sig,
+  );
   if (!ok) throw HandshakeException('handshake signature is invalid');
 
   final eph = await X25519().newKeyPair();
   final ephPub = (await eph.extractPublicKey()).bytes;
   final sig = await me.sign(
-      concat([utf8.encode(labelResp), ephPub, utf8.encode(hello.from), hello.ephPub]));
+    concat([
+      utf8.encode(labelResp),
+      ephPub,
+      utf8.encode(hello.from),
+      hello.ephPub,
+    ]),
+  );
   final reply = HandshakeMsg(me.id, hello.from, ephPub, sig);
 
   final shared = await X25519().sharedSecretKey(
@@ -261,20 +304,20 @@ class EncryptedMsg {
   EncryptedMsg(this.from, this.to, this.seq, this.nonce, this.ciphertext);
 
   Map<String, dynamic> toJson() => {
-        'from': from,
-        'to': to,
-        'seq': seq,
-        'nonce': b64(nonce),
-        'ciphertext': b64(ciphertext),
-      };
+    'from': from,
+    'to': to,
+    'seq': seq,
+    'nonce': b64(nonce),
+    'ciphertext': b64(ciphertext),
+  };
 
   factory EncryptedMsg.fromJson(Map<String, dynamic> j) => EncryptedMsg(
-        j['from'] as String,
-        j['to'] as String,
-        (j['seq'] as num).toInt(),
-        unb64(j['nonce'] as String),
-        unb64(j['ciphertext'] as String),
-      );
+    j['from'] as String,
+    j['to'] as String,
+    (j['seq'] as num).toInt(),
+    unb64(j['nonce'] as String),
+    unb64(j['ciphertext'] as String),
+  );
 }
 
 class SentMsg {
@@ -299,9 +342,24 @@ class YSession {
   int _lastSeq = 0;
   bool destroyed = false;
 
-  YSession._(this.myId, this.peerId, this.iAmInitiator, this.keyAB, this.keyBA, this.id) {
+  YSession._(
+    this.myId,
+    this.peerId,
+    this.iAmInitiator,
+    this.keyAB,
+    this.keyBA,
+    this.id,
+  ) {
     _sendKey = SecretKey(iAmInitiator ? keyAB : keyBA);
     _recvKey = SecretKey(iAmInitiator ? keyBA : keyAB);
+  }
+
+  /// Marks this session destroyed so subsequent encrypt/decrypt calls fail,
+  /// and best-effort clears raw key byte buffers.
+  void destroy() {
+    destroyed = true;
+    keyAB.fillRange(0, keyAB.length, 0);
+    keyBA.fillRange(0, keyBA.length, 0);
   }
 
   static Future<YSession> create({
@@ -315,9 +373,16 @@ class YSession {
     final salt = concat([ephA, ephB]);
     final okm = hkdfSha256(shared, salt, utf8.encode(sessionInfo), 64);
     // A distinct HKDF output; both endpoints derive the same value.
-    final sid = hex(hkdfSha256(shared, salt, utf8.encode(sessionIdInfo), 16));
+    final sidBytes = hkdfSha256(shared, salt, utf8.encode(sessionIdInfo), 16);
+    final sid = hex(sidBytes);
     return YSession._(
-        myId, peerId, iAmInitiator, okm.sublist(0, 32), okm.sublist(32, 64), sid);
+      myId,
+      peerId,
+      iAmInitiator,
+      okm.sublist(0, 32),
+      okm.sublist(32, 64),
+      sid,
+    );
   }
 
   String get sendKeyLabel => iAmInitiator ? 'key A→B' : 'key B→A';
@@ -355,10 +420,16 @@ class YSession {
       aad: aadBytes,
     );
     final ct = <int>[...box.cipherText, ...box.mac.bytes];
-    return SentMsg(EncryptedMsg(myId, peerId, _sendSeq, nonce, ct), aadBytes, box.mac.bytes);
+    return SentMsg(
+      EncryptedMsg(myId, peerId, _sendSeq, nonce, ct),
+      aadBytes,
+      box.mac.bytes,
+    );
   }
 
-  Future<(List<int>, List<int> aadBytes, List<int> tag)> decrypt(EncryptedMsg m) async {
+  Future<(List<int>, List<int> aadBytes, List<int> tag)> decrypt(
+    EncryptedMsg m,
+  ) async {
     if (destroyed) throw SessionException('session keys were destroyed');
     if (m.from != peerId || m.to != myId) {
       throw SessionException('message is not addressed to me');
@@ -382,7 +453,8 @@ class YSession {
       return (clear, aadBytes, mac);
     } catch (_) {
       throw SessionException(
-          'decryption failed: message was tampered with or used the wrong key');
+        'decryption failed: message was tampered with or used the wrong key',
+      );
     }
   }
 }

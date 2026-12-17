@@ -14,24 +14,23 @@ void main() {
     Size(1920, 1080),
   ];
 
-  // Unselected icons for the three remaining sections.
+  // Unselected icon for Security Center (second of two sections).
   const navIcons = [
-    Icons.science_outlined,
-    Icons.settings_outlined,
+    Icons.shield_outlined,
   ];
 
   for (final size in sizes) {
     testWidgets(
-        'three-section UI has no overflow at ${size.width.toInt()}x${size.height.toInt()}',
+        'two-section UI has no overflow at ${size.width.toInt()}x${size.height.toInt()}',
         (tester) async {
       await tester.binding.setSurfaceSize(size);
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final c = await populatedController();
       await tester.pumpWidget(shell(c));
       await tester.pump();
-      expect(tester.takeException(), isNull, reason: 'Chat overflow at $size');
+      expect(tester.takeException(), isNull, reason: 'Chats overflow at $size');
 
-      // Secure Chat content is present.
+      // Chats content is present.
       expect(find.text('hello bob'), findsOneWidget);
 
       for (final icon in navIcons) {

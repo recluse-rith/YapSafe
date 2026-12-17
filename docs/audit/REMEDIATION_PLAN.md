@@ -73,13 +73,24 @@ tree** (uncommitted, pending review). R-05…R-09 deliberately deferred. Evidenc
 
 ## Priority 1 — Recommended hardening (Informational/Low)
 
-| ID | Item | Change | Effort |
-|---|---|---|---|
-| R-05 | No key zeroization (F-07) | Set `destroyed = true` on teardown; overwrite key buffers where possible; document managed-runtime limits. | Medium |
-| R-06 | Random GCM nonces (F-08) | Switch to a counter-based nonce (fixed prefix + counter) or add key rotation. | Medium |
-| R-07 | Relay logging (F-09) | Log counters/metadata only by default; full bodies behind a debug flag. | Low |
-| R-08 | Test flakiness (F-11) | Serialize integration tests or raise `waitFor` budgets; pin CI runner. | Low |
-| R-09 | Request-id cache (S-03) | Persist `_seenRequestIds` across reconnects for the validity window. | Low |
+| ID | Item | Change | Effort | Decision (2026-12-16) |
+|---|---|---|---|---|
+| R-05 | No key zeroization (F-07) | Set `destroyed = true` on teardown; overwrite key buffers where possible; document managed-runtime limits. | Medium | Deferred; no essential claim depends on zeroization, forward secrecy holds architecturally (SEC06-T3) |
+| R-06 | Random GCM nonces (F-08) | Switch to a counter-based nonce (fixed prefix + counter) or add key rotation. | Medium | Deferred; theory-only at this message volume, and changing the nonce scheme is a wire-format change requiring both clients |
+| R-07 | Relay logging (F-09) | Log counters/metadata only by default; full bodies behind a debug flag. | Low | Deferred; relay logs ciphertext/metadata, never plaintext or keys (SEC01-T5, SEC10-T2); metadata exposure already documented as out of scope |
+| R-08 | Test flakiness (F-11) | Serialize integration tests or raise `waitFor` budgets; pin CI runner. | Low | Deferred pending recurrence; full suite passed 4 consecutive post-remediation runs; changing timing budgets could mask real race bugs |
+| R-09 | Request-id cache (S-03) | Persist `_seenRequestIds` across reconnects for the validity window. | Low | Deferred; requires a real signed request plus user approval, no session hijack |
+
+Review of R-06/R-07/R-08 against the submission criteria:
+
+- **R-06** does not affect an essential cryptographic claim (confidentiality,
+  integrity, authentication, replay, approval, termination all hold with random
+  nonces; collision risk is negligible for a two-person academic chat).
+- **R-07** does not expose plaintext, seeds or keys (verified with a canary in
+  SEC01-T5/SEC10-T2); it is a documented metadata limitation, not an essential
+  claim violation.
+- **R-08** affects only test repeatability; it was not observed in 4 consecutive
+  full runs after remediation, so no change was made.
 
 ---
 

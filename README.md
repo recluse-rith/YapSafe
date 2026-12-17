@@ -17,19 +17,36 @@ runtime events — never hardcoded.
 > cannot complete an end-to-end session with the Flutter app
 > (see `docs/INTEROPERABILITY.md`).
 
+## V2 quick start (macOS tested; Linux/Windows not verified here)
+
+```bash
+./scripts/setup.sh            # checks Go/Flutter, fetches deps, builds relay + app
+./scripts/run-relay.sh        # terminal 1: Go relay on the Mac host
+./scripts/run-alice.sh        # terminal 2: Alice
+./scripts/run-bob.sh          # terminal 3: Bob
+```
+
+The local identities are stored under the app support directory with owner-only
+permissions and are never committed. Kali is an optional external observer for
+authorized lab testing only, never part of normal application infrastructure;
+see `docs/EXTERNAL_SECURITY_TESTING.md`. Linux and Windows scripts exist but are
+not verified in this environment.
+
 ## What you see in the app
 
-Exactly three sections:
+V2 has two main sections:
 
-1. **Secure Chat** — the whole conversation experience: relay connection, starting
-   a session, receiving incoming requests automatically, the progressive
-   cryptographic handshake, messaging, inline message inspection and bilateral
-   session termination.
-2. **Security Lab** — three self-contained experiments that run the real
-   cryptography locally (tampering, replay, identity substitution), plus a compact
-   Wireshark helper.
-3. **Settings** — identity and public key (QR), trusted contacts, relay address,
-   theme, reduce-motion, About.
+1. **Chats** — the whole conversation experience: relay connection, contacts and
+   unread badges, automatically authenticated encrypted sessions, optional TOFU
+   fingerprint verification, encrypted file sharing,
+   click-to-reveal disappearing messages, session rekeying, inline message
+   inspection and bilateral session termination.
+2. **Security Center** — real protocol/security telemetry and timeline, identity
+   and trusted-contact status, and appearance/accessibility settings. The timeline
+   distinguishes an encrypted session from independently verified identity.
+
+The standalone Lab UI was removed from normal navigation; its code and tests remain
+(`lib/crypto/lab.dart`, `test/lab_test.dart`) for local experimentation.
 
 There are no quizzes or course screens.
 
@@ -400,8 +417,9 @@ to the VM itself.
    contact).
 4. Bob automatically receives the popup; he reviews the fingerprint, verification
    status and signature result, then accepts or rejects.
-5. Both clients show the progressive handshake; messaging unlocks when the
-   authenticated session is established and the visualization is complete.
+5. Both clients show the progressive handshake; messaging unlocks automatically
+   after approval, signature verification, key derivation and key confirmation,
+   once the visualization is complete.
 6. Either side can press **End session**. Both return to "connected to relay,
    no session".
 

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """YapSafe V2 four-minute live security demonstration runner.
 
-Runs on the Parallels Kali VM. Scenario 1 uses a real TShark capture on
-eth0 while traffic traverses a transparent socat proxy; scenarios 2 and 3
-use clearly labelled controlled test injections on the Mac harness.
+Runs on an optional external observer VM (for example Kali in Parallels).
+Scenario 1 uses a real TShark capture on the configured interface while
+traffic traverses a transparent socat proxy; scenarios 2 and 3 use clearly
+labelled controlled test injections on the relay/controller host.
 """
 import datetime
+import getpass
 import json
 import os
 import secrets
@@ -22,13 +24,14 @@ def run_cmd(cmd, **kwargs):
     kwargs.setdefault("stdin", subprocess.DEVNULL)
     return subprocess.run(cmd, **kwargs)
 
-MAC_USER = "rith"
-MAC_HOST = "10.211.55.2"
-MAC_ROOT = "/Users/rith/YapSafe"
+MAC_USER = os.environ.get("YAPSAFE_DEMO_MAC_USER") or getpass.getuser()
+MAC_HOST = os.environ.get("YAPSAFE_DEMO_MAC_HOST", "10.211.55.2")
+MAC_ROOT = os.environ.get("YAPSAFE_DEMO_MAC_ROOT", "")
 KEY = os.path.expanduser("~/.ssh/id_ed25519_yapsafe_demo")
 ART_BASE = os.path.expanduser("~/yapsafe-demo-artifacts")
-RELAY_PORT = 17001
+RELAY_PORT = int(os.environ.get("YAPSAFE_DEMO_RELAY_PORT", "17001"))
 KALI_IP = os.environ.get("YAPSAFE_DEMO_KALI_IP", "10.211.55.4")
+KALI_IFACE = os.environ.get("YAPSAFE_DEMO_IFACE", "eth0")
 
 
 def ssh_mac(remote_cmd, timeout=180):
@@ -55,6 +58,9 @@ def show_mac_output(output):
 
 
 def preflight():
+    if not MAC_ROOT:
+        print("YAPSAFE_DEMO_MAC_ROOT is not set; run scripts/demo/prepare_demo.sh on the relay host or export it.")
+        return False
     missing = []
     for tool in ("tshark", "socat", "ssh", "python3"):
         if run_cmd(["sh", "-c", f"command -v {tool}"], capture_output=True).returncode != 0:
@@ -112,7 +118,7 @@ def stop_process(proc, name="process", sig=signal.SIGTERM):
 def scenario_1():
     run_dir = new_run_dir()
     marker = f"YAP-DEMO-CONF-{secrets.token_hex(8)}"
-    pcap = os.path.join(run_dir, f"eth0-port{RELAY_PORT}.pcapng")
+    pcap = os.path.join(run_dir, f"{KALI_IFACE}-port{RELAY_PORT}.pcapng")
     tshark_log = os.path.join(run_dir, "tshark.log")
     socat_log = os.path.join(run_dir, "socat.log")
     tshark = socat = None
@@ -123,7 +129,7 @@ def scenario_1():
     try:
         with open(tshark_log, "w") as tl:
             tshark = subprocess.Popen(
-                ["tshark", "-i", "eth0", "-f", f"tcp port {RELAY_PORT}", "-w", pcap],
+                ["tshark", "-i", KALI_IFACE, "-f", f"tcp port {RELAY_PORT}", "-w", pcap],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=tl,
             )
         time.sleep(0.8)

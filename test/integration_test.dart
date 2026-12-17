@@ -107,11 +107,12 @@ void main() {
     RelayController bob,
     String bId, {
     bool accept = true,
+    String srv = server,
   }) async {
     // Bob connects first so the relay has his key in the directory.
-    await bob.connect(server: server);
+    await bob.connect(server: srv);
     await waitFor(() => bob.loggedIn, 'bob relay login');
-    await alice.connect(server: server);
+    await alice.connect(server: srv);
     await waitFor(() => alice.loggedIn, 'alice relay login');
     expect(alice.connected, true);
     expect(alice.secure, false);
@@ -240,6 +241,56 @@ void main() {
             alice.messages.any((m) => m.text == 'resumed after coming online'),
         'message in resumed session',
       );
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'Alice requests an offline Bob and Bob receives the pending request when he connects',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+
+      // Alice connects while Bob is offline and requests a session.
+      await alice.connect(server: server);
+      await waitFor(
+        () => alice.loggedIn && alice.presenceLoaded,
+        'alice presence',
+      );
+      expect(alice.onlinePeers.contains(bId), false);
+      await alice.requestSession(bId);
+      expect(alice.waitingForPeerOnline, true);
+      expect(alice.status, contains('waiting'));
+      expect(alice.secure, false);
+      expect(alice.awaitingApproval, false);
+
+      // Bob connects. Alice must leave the waiting state and send the pending
+      // request without another click; Bob must receive a valid notification.
+      await bob.connect(server: server);
+      await waitFor(() => bob.loggedIn && bob.presenceLoaded, 'bob presence');
+      await waitFor(
+        () => bob.incomingRequest != null,
+        'bob receives the pending request',
+        seconds: 25,
+      );
+      expect(bob.incomingRequest!.from, aId);
+      expect(bob.incomingRequest!.signatureValid, true);
+      await waitFor(
+        () => alice.waitingForPeerOnline == false,
+        'alice stops waiting',
+      );
+      expect(alice.awaitingApproval, true);
+      expect(alice.secure, false);
+      expect(bob.secure, false);
+
+      bob.acceptRequest();
+      await waitFor(
+        () => alice.secure && bob.secure,
+        'both secure after approval and key confirmation',
+        seconds: 25,
+      );
+      expect(alice.sessionId, bob.sessionId);
 
       await alice.disconnect();
       await bob.disconnect();
@@ -978,4 +1029,214 @@ void main() {
       await bob.disconnect();
     },
   );
+
+  test(
+    'retained history survives keep/delete independently and new sessions use fresh keys',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      final sid1 = alice.sessionId!;
+
+      await alice.sendText('history one');
+      await waitFor(
+        () => bob.messages.any((m) => m.text == 'history one'),
+        'bob gets history one',
+      );
+      await bob.sendText('history two');
+      await waitFor(
+        () => alice.messages.any((m) => m.text == 'history two'),
+        'alice gets history two',
+      );
+
+      // Alice keeps; Bob independently decides.
+      await alice.endSession(keepHistory: true);
+      await waitFor(
+        () => bob.sessionEnded && !bob.secure,
+        'bob sees remote end',
+      );
+      expect(alice.sessionId, isNull);
+      expect(alice.messages.any((m) => m.text == 'history one'), true);
+      expect(bob.messages.any((m) => m.text == 'history one'), true);
+      expect(bob.historyDecisionPending, true);
+      bob.deleteHistoryAfterRemoteEnd();
+      expect(bob.messages, isEmpty);
+      expect(bob.historyDecisionPending, false);
+      expect(alice.messages.any((m) => m.text == 'history one'), true);
+
+      // New authenticated session: fresh keys, retained history still visible.
+      await alice.requestSession(bId);
+      await waitFor(() => bob.incomingRequest != null, 'second request');
+      bob.acceptRequest();
+      await waitFor(() => alice.secure && bob.secure, 'second secure session');
+      final sid2 = alice.sessionId!;
+      expect(sid2, isNot(sid1));
+      expect(alice.messages.any((m) => m.text == 'history one'), true);
+      await alice.sendText('fresh message');
+      await waitFor(
+        () => bob.messages.any((m) => m.text == 'fresh message'),
+        'fresh session message',
+      );
+
+      // Local delete removes only Alice's copy; Bob still keeps his.
+      await alice.endSession(keepHistory: false);
+      await waitFor(
+        () => bob.sessionEnded && !bob.secure,
+        'bob sees second remote end',
+      );
+      expect(alice.messages, isEmpty);
+      expect(bob.messages.any((m) => m.text == 'fresh message'), true);
+      bob.keepHistoryAfterRemoteEnd();
+      expect(bob.historyDecisionPending, false);
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'session termination clears disappearing messages and cancels timers',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      alice.disappearingTtl = const Duration(milliseconds: 300);
+      bob.disappearingTtl = const Duration(milliseconds: 300);
+
+      await alice.sendText('permanent keep');
+      await waitFor(
+        () => bob.messages.any((m) => m.text == 'permanent keep'),
+        'permanent message',
+      );
+      await alice.sendText('ephemeral', disappearing: true);
+      await waitFor(
+        () => bob.messages.any((m) => m.disappearing),
+        'disappearing message',
+      );
+      final received = bob.messages.firstWhere((m) => m.disappearing);
+      await bob.revealMessage(received.msgId);
+      await waitFor(
+        () => alice.messages.any((m) => m.disappearing && m.revealedAt != null),
+        'sender reveal event',
+      );
+      final beforeExpired = bob.events
+          .where((e) => e.type == 'DISAPPEARING_EXPIRED')
+          .length;
+      await alice.endSession(keepHistory: true);
+      await waitFor(
+        () => bob.sessionEnded && !bob.secure,
+        'bob sees remote end',
+      );
+      expect(alice.messages.where((m) => m.disappearing), isEmpty);
+      expect(bob.messages.where((m) => m.disappearing), isEmpty);
+      expect(alice.messages.any((m) => m.text == 'permanent keep'), true);
+      expect(bob.messages.any((m) => m.text == 'permanent keep'), true);
+      await Future.delayed(const Duration(milliseconds: 450));
+      expect(
+        bob.events.where((e) => e.type == 'DISAPPEARING_EXPIRED').length,
+        beforeExpired,
+      );
+
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test(
+    'retained attachments stay exportable, bounded and release buffers on delete',
+    () async {
+      final (alice, bob, aId, bId) = await pair();
+      await establish(alice, bob, bId);
+      alice.maxRetainedAttachmentBytes = 10;
+      bob.maxRetainedAttachmentBytes = 10;
+
+      await alice.sendFile(name: 'first.txt', bytes: [1, 2, 3, 4, 5, 6]);
+      await waitFor(
+        () => bob.messages.any((m) => m.isFile && m.fileName == 'first.txt'),
+        'first file received',
+      );
+      await alice.sendFile(name: 'second.txt', bytes: [7, 8, 9, 10, 11, 12]);
+      await waitFor(
+        () => bob.messages.where((m) => m.isFile).length == 2,
+        'second file received',
+      );
+      expect(alice.retainedAttachmentBytes, lessThanOrEqualTo(10));
+      expect(bob.retainedAttachmentBytes, lessThanOrEqualTo(10));
+      final retained = bob.messages.firstWhere(
+        (m) => m.isFile && m.fileName == 'second.txt',
+      );
+      expect(retained.fileBytes, isNotNull);
+
+      final outDir = await Directory.systemTemp.createTemp('yapsafe_retain_');
+      final dest = '${outDir.path}/saved.txt';
+      await bob.saveReceivedFile(retained.msgId, dest);
+      expect(await File(dest).readAsBytes(), [7, 8, 9, 10, 11, 12]);
+
+      await alice.endSession(keepHistory: true);
+      await waitFor(
+        () => bob.sessionEnded && !bob.secure,
+        'bob sees remote end',
+      );
+      expect(
+        alice.messages.any((m) => m.isFile && m.fileName == 'second.txt'),
+        true,
+      );
+      expect(
+        bob.messages.any((m) => m.isFile && m.fileName == 'second.txt'),
+        true,
+      );
+      bob.deleteHistoryAfterRemoteEnd();
+      expect(retained.fileBytes, isNull);
+      expect(File(dest).readAsBytesSync(), [7, 8, 9, 10, 11, 12]);
+      expect(bob.retainedAttachmentBytes, 0);
+      alice.deleteHistory();
+      expect(alice.retainedAttachmentBytes, 0);
+
+      await outDir.delete(recursive: true);
+      await alice.disconnect();
+      await bob.disconnect();
+    },
+  );
+
+  test('tampering relay: receiver shows a visible GCM rejection', () async {
+    const tport = 7102;
+    final evil = await Process.start('${tmp.path}/relay_server', [
+      '-addr',
+      ':$tport',
+      '-users',
+      '${tmp.path}/users_t.json',
+      '-attack',
+      'tamper',
+    ], workingDirectory: relayDir);
+    evil.stdout.drain<void>();
+    evil.stderr.drain<void>();
+    try {
+      await Future.delayed(const Duration(milliseconds: 500));
+      final (alice, bob, _, bId) = await pair();
+      await establish(alice, bob, bId, accept: false, srv: 'localhost:$tport');
+      bob.acceptRequest();
+      await waitFor(
+        () => bob.messages.any(
+          (m) => m.kind == MsgKind.error && m.text.contains('GCM tag invalid'),
+        ),
+        'bob shows the rejection',
+      );
+      expect(
+        bob.events.any(
+          (e) =>
+              e.type == 'AUTHENTICATION_FAILED' &&
+              '${e.data['reason']}'.contains('GCM tag invalid'),
+        ),
+        true,
+        reason: 'the connection log must show the failure',
+      );
+      expect(
+        bob.secure,
+        false,
+        reason: 'a tampered confirmation must not open a session',
+      );
+      await alice.disconnect();
+      await bob.disconnect();
+    } finally {
+      evil.kill(ProcessSignal.sigkill);
+    }
+  });
 }

@@ -1,66 +1,92 @@
 # YapSafe V2 — Live Security Demonstration Guide
 
 A four-minute, isolated-lab demonstration of packet confidentiality, ciphertext
-tamper rejection, and trusted-identity impersonation detection. The presenter
-runs a terminal menu on the Parallels Kali VM while Alice, Bob and the Go relay
-run on the macOS host.
+tamper rejection, and trusted-identity impersonation detection. This is an
+optional external security demonstration, not normal YapSafe operation. The
+presenter runs a terminal menu on an external observer VM (for example Kali in
+Parallels) while Alice, Bob and the Go relay run on the relay/controller host.
 
 ## Isolated lab architecture
 
 ```
- macOS host (10.211.55.2)                         Parallels Kali VM (10.211.55.4)
- ─────────────────────────                         ─────────────────────────────
+ Relay/controller host (`<mac-lab-ip>`)          External observer VM (`<kali-ip>`)
+ ──────────────────────────────────────          ─────────────────────────────────
  Alice/Bob RelayController test harness
         │
-        │ TCP 10.211.55.4:17001
+        │ TCP <kali-ip>:<demo-port>
         ▼
-                                          socat listener on 10.211.55.4:17001
-                                                    │ TShark captures eth0 port 17001
-                                                    │ forwards to TCP 10.211.55.2:17001
+                                          socat listener on <kali-ip>:<demo-port>
+                                                    │ TShark captures <iface> port <demo-port>
+                                                    │ forwards to <mac-lab-ip>:<demo-port>
                                                     ▼
- Go demo relay bound to 10.211.55.2:17001  ◄───────┘
- (attack mode disabled; host-only network)
+ Go demo relay bound to <mac-lab-ip>:<demo-port>  ◄───────┘
+ (attack mode disabled; isolated lab network)
 ```
 
-- Demo relay port: **17001**, bound only to the Parallels host-only address
-  `10.211.55.2:17001`. The Mac's normal `localhost:7001` workflow is untouched
-  and can run at the same time.
-- Kali proxy port: **17001**, bound only to `10.211.55.4:17001`.
-- TShark captures real Ethernet traffic on Kali `eth0` for TCP port 17001.
+- Demo relay default: **`10.211.55.2:17001`** (override with
+  `YAPSAFE_DEMO_RELAY_ADDR`). Normal `localhost:7001` operation is untouched and
+  can run at the same time.
+- Observer proxy default: **`10.211.55.4:17001`** (override with
+  `YAPSAFE_DEMO_KALI_IP` / `YAPSAFE_DEMO_RELAY`).
+- TShark captures the external VM interface defaulting to **`eth0`** (override
+  with `YAPSAFE_DEMO_IFACE`) for TCP port **17001** by default.
 - No public internet relay, port forwarding, credentials, private keys, seeds
   or session keys are printed or stored in the guide/logs.
+
+## Demo-only configuration
+
+These variables only affect the optional demo scripts; normal YapSafe ignores
+them and continues to default to `localhost:7001` with its normal data store.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `YAPSAFE_DEMO_RELAY_ADDR` | Relay-host demo bind address | `10.211.55.2:17001` |
+| `YAPSAFE_DEMO_KALI_HOST` | SSH alias/host for observer VM | `kali` |
+| `YAPSAFE_DEMO_KALI_IP` | Observer VM address | `10.211.55.4` |
+| `YAPSAFE_DEMO_IFACE` | Capture interface on observer VM | `eth0` |
+| `YAPSAFE_DEMO_VM` | Parallels VM name (if `prlctl` is present) | `Kali-Linux` |
+| `YAPSAFE_DEMO_MAC_USER` | SSH user for the relay/controller host | current local user |
+| `YAPSAFE_DEMO_RELAY` | Proxy address used by isolated GUI launchers | `10.211.55.4:17001` |
+| `YAPSAFE_DEMO_DATA_SUBDIR` | Isolated demo app data subdirectory | `demo` |
+
+The installed `~/yapsafe-demo` wrapper on the observer VM records the relay
+host/user/path/interface settings written by `prepare_demo.sh`; manual Python
+runs may set `YAPSAFE_DEMO_MAC_USER`, `YAPSAFE_DEMO_MAC_HOST`,
+`YAPSAFE_DEMO_MAC_ROOT`, `YAPSAFE_DEMO_RELAY_PORT` and `YAPSAFE_DEMO_IFACE`.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
 | `scripts/demo/prepare_demo.sh` | One-command Mac-side preparation and runner installation |
-| `scripts/demo/start_relay.sh` | Starts/restarts demo relay on `10.211.55.2:17001` |
-| `scripts/demo/yapsafe_demo.py` | Kali terminal menu runner (installed as `~/yapsafe-demo`) |
+| `scripts/demo/start_relay.sh` | Starts/restarts the demo relay on the configured demo address |
+| `scripts/demo/yapsafe_demo.py` | Observer-VM terminal menu runner (installed by `prepare_demo.sh` as `~/yapsafe-demo`) |
 | `scripts/demo/demo_agent.sh` | Mac-side SSH test agent used by the Kali runner |
 | `scripts/demo/demo_scenarios_test.dart` | Real `RelayController` scenarios 1–3 |
 | `docs/audit/LIVE_DEMO_VERIFICATION.md` | Actual verification results and evidence |
 
 ## Preparation (once per lab boot)
 
-From a Mac terminal at the repository root:
+From a terminal at the repository root:
 
 ```bash
-cd /Users/rith/YapSafe
+cd /path/to/YapSafe
 ./scripts/demo/prepare_demo.sh
 ```
 
-The script checks/starts the Parallels `Kali-Linux` VM, verifies Kali has
-`tshark`, `socat` and `python3`, checks non-root capture capability, ensures
-the dedicated Kali→Mac demo SSH key is authorized, builds
-`build/yapsafe-relay`, checks the debug macOS app build, restarts the demo
-relay with attack controls disabled, and installs `~/yapsafe-demo` on Kali.
+The script optionally starts the configured Parallels VM, verifies the observer
+VM has `tshark`, `socat` and `python3`, checks non-root capture capability,
+ensures the dedicated observer→relay-host demo SSH key is authorized, builds
+`build/yapsafe-relay`, checks the debug macOS app build, restarts the demo relay
+with attack controls disabled, and installs `~/yapsafe-demo` on the observer VM.
 
-Prerequisites for the existing lab VM (already satisfied): Parallels Kali VM
-running, Mac SSH alias `kali` working, `tshark` + `socat` on Kali. Kali's
-`dumpcap` has `cap_net_admin,cap_net_raw=eip`, so no `sudo` is needed. If a
-dependency is ever missing, the preparation script stops and asks for explicit
-approval; it never runs `sudo` or installs packages automatically.
+Prerequisites for the example lab VM: an SSH-reachable observer VM (for example
+a Parallels Kali VM) with `tshark` + `socat`, and SSH access from the relay host
+to that VM. The defaults match the original Parallels/Kali lab (`kali`,
+`10.211.55.4`, `Kali-Linux`, `eth0`); override them with the environment
+variables above for another network. If a dependency is missing, the
+preparation script stops and asks for explicit approval; it never runs `sudo`
+or installs packages automatically.
 
 ## Running the live demonstration
 
@@ -149,7 +175,7 @@ Each Kali run creates a separate directory:
 
 ```
 ~/yapsafe-demo-artifacts/<Kali timestamp>-<random>/
-  eth0-port17001.pcapng          # Scenario 1 only
+  <iface>-port<demo-port>.pcapng # Scenario 1 only (default eth0-port17001.pcapng)
   scenario1-result.txt           # Scenario 1 only
   scenario2-result.txt           # Scenario 2 only
   scenario3-result.txt           # Scenario 3 only
@@ -161,30 +187,31 @@ Mac-side result files are in `build/demo-artifacts/`. The pcap contains
 encrypted application payloads and public handshake metadata only; still keep
 artifacts local to the lab.
 
-To stop the demo relay when finished (optional):
+To stop the demo relay when finished (optional, from the repository root):
 
 ```bash
-kill "$(cat /Users/rith/YapSafe/build/demo-artifacts/relay.pid)" 2>/dev/null || true
+kill "$(cat build/demo-artifacts/relay.pid)" 2>/dev/null || true
 ```
 
 Normal localhost operation is unchanged and does not require stopping the demo
 relay:
 
 ```bash
-cd /Users/rith/YapSafe
+cd /path/to/YapSafe
 ./scripts/run-relay.sh          # normal relay on localhost:7001 (unchanged)
 ./scripts/setup.sh              # normal app launch instructions
 ```
 
 ## Troubleshooting
 
-- **Kali VM not running:** on the Mac run
-  `prlctl start Kali-Linux`, then rerun `./scripts/demo/prepare_demo.sh`.
+- **Kali/observer VM not running:** on the relay host run
+  `prlctl start "${YAPSAFE_DEMO_VM:-Kali-Linux}"`, then rerun
+  `./scripts/demo/prepare_demo.sh`.
 - **`MAC_HARNESS_FAILED` / Flutter asset error:** parallel test launches once
   raced while copying shared generated assets. The Mac agent now serializes
   test runs with `build/demo-artifacts/.demo-flutter.lock`. If a killed run left
-  a stale lock directory, remove it with
-  `rmdir /Users/rith/YapSafe/build/demo-artifacts/.demo-flutter.lock` and retry.
+  a stale lock directory, remove it from the repository root with
+  `rmdir build/demo-artifacts/.demo-flutter.lock` and retry.
 - **Port 17001 busy on Mac:** inspect with
   `lsof -nP -iTCP:17001 -sTCP:LISTEN`; the preparation/start script restarts a
   previously recorded demo relay only. Do not kill unrelated services.

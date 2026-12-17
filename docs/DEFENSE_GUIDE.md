@@ -19,8 +19,9 @@ Plain-language walkthrough of the important parts so you can explain and defend 
 - `RelayController._onKey` — pinned-key enforcement (never silently overwritten).
 - `YSession.create` — derives the public session id with a separate HKDF label.
 - `Laboratory` (`crypto/lab.dart`) — isolated lab experiments using real crypto.
-- `relay_go/cmd/server` `getkey` — key directory (the optional `setattack` flag is
-  only for command-line relay demos; the app's Lab never uses it).
+- `relay_go/cmd/server` `getkey` — key directory. Demo attacks are the startup
+  `-attack` flag or runtime `setattack` only when the relay is explicitly launched
+  with `-allow-demo-attacks` (off by default); the app's Lab never uses them.
 
 ## Questions you should be able to answer
 
@@ -61,9 +62,13 @@ Plain-language walkthrough of the important parts so you can explain and defend 
 
 ## How to demonstrate quickly
 
-- Watch the progressive handshake feed in **Secure Chat** (Slow/Normal/Fast/Skip).
+- Watch the progressive handshake feed in **Chats** (Slow/Normal/Fast/Skip).
 - Click a message bubble for the inline inspector (seq/nonce/AAD/tag/ciphertext).
-- Use **Security Lab** → run tamper / replay / identity substitution and show the
-  real rejection and packet data.
+- Use **Security Center** timeline/filtering to show authentication failures,
+  replay rejection, identity-key change warnings, rekeying and termination.
 - Press **End session** on one side and watch both sides terminate.
-- Run `sudo tcpdump -i lo0 -A tcp port 7001` and show no plaintext.
+- Run the isolated lab/security tests (`flutter test test/lab_test.dart`,
+  `flutter test test/audit_v2_network_test.dart`) to show real tamper/replay/
+  identity-substitution rejections.
+- For optional external packet capture, see `docs/WIRESHARK_GUIDE.md`; it is not
+  required for normal YapSafe operation.

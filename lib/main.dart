@@ -183,8 +183,14 @@ class _IdentityGate extends StatefulWidget {
   State<_IdentityGate> createState() => _IdentityGateState();
 }
 
+String initialIdentityId({String? profile}) {
+  final value = (profile ?? Platform.environment['YAPSAFE_PROFILE'] ?? '')
+      .trim();
+  return value.isEmpty ? 'alice' : value;
+}
+
 class _IdentityGateState extends State<_IdentityGate> {
-  final idCtrl = TextEditingController(text: 'alice');
+  final idCtrl = TextEditingController(text: initialIdentityId());
   bool busy = false;
   @override
   Widget build(BuildContext context) {
@@ -922,11 +928,41 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Future<void> _endSession() async {
-    await c.endSession();
+    final keep = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('End session'),
+        content: const Text(
+          'End the cryptographic session now. History is kept in RAM only until '
+          'the app exits; the peer independently chooses whether to keep or '
+          'delete their copy.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('End & Delete History'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('End & Keep History'),
+          ),
+        ],
+      ),
+    );
+    if (keep == null || !mounted) return;
+    await c.endSession(keepHistory: keep);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Session ended. Both sides must approve a new session.'),
+      SnackBar(
+        content: Text(
+          keep
+              ? 'Session ended. History kept in RAM until app exit.'
+              : 'Session ended. History deleted.',
+        ),
       ),
     );
   }
@@ -1248,6 +1284,15 @@ class _ChatViewState extends State<ChatView> {
     VoidCallback? onSession,
   }) {
     final canChat = c.secure && _vizDone;
+    final negotiating =
+        !c.sessionEnded &&
+        (c.awaitingApproval ||
+            c.incomingRequest != null ||
+            c.fetchingKey ||
+            c.needsVerification ||
+            c.approved);
+    final showRetainedHistory =
+        c.messages.isNotEmpty && (!c.secure || _vizDone) && !negotiating;
     return Column(
       children: [
         _chatHeader(context, yc, onContacts: onContacts, onSession: onSession),
@@ -1312,8 +1357,32 @@ class _ChatViewState extends State<ChatView> {
             yc.network,
             'Session ended',
             sub: c.sessionEndNotice,
+            action: c.historyDecisionPending
+                ? Wrap(
+                    spacing: 4,
+                    children: [
+                      TextButton(
+                        onPressed: c.keepHistoryAfterRemoteEnd,
+                        child: const Text('Keep history'),
+                      ),
+                      TextButton(
+                        onPressed: c.deleteHistoryAfterRemoteEnd,
+                        child: const Text('Delete history'),
+                      ),
+                    ],
+                  )
+                : (c.messages.isNotEmpty
+                      ? TextButton(
+                          onPressed: c.deleteHistory,
+                          child: const Text('Delete history'),
+                        )
+                      : null),
           ),
-        Expanded(child: canChat ? _messages(yc) : _handshake(yc)),
+        Expanded(
+          child: canChat || showRetainedHistory
+              ? _messages(yc)
+              : _handshake(yc),
+        ),
         if (canChat && c.transferProgress.isNotEmpty) _transferProgress(yc),
         if (canChat) _composer(yc),
       ],

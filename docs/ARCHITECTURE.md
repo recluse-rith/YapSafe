@@ -11,11 +11,14 @@
   - `relay/relay_controller.dart` — TCP socket, relay login, TOFU key fetch,
     fingerprint pinning, **connection approval**, session lifecycle, bilateral
     termination, messaging and a structured `CryptoEvent` stream.
-  - `main.dart` — three-section UI (Secure Chat, Security Lab, Settings) driven
-    entirely by real events/state.
-- **Go relay (`relay_go/cmd/server`)** — untrusted message router, key directory
-  (`getkey`) and an optional command-line demo attack flag (`setattack`). It never
-  sees plaintext and forwards every addressed envelope, including `sessionend`.
+  - `main.dart` — two-section UI (Chats, Security Center) driven entirely by
+    real events/state. The lab engine in `crypto/lab.dart` remains available for
+    tests and experiments but is not a standalone normal navigation section.
+- **Go relay (`relay_go/cmd/server`)** — untrusted message router and key
+  directory (`getkey`). It never sees plaintext and forwards every addressed
+  envelope, including `sessionend`. A startup `-attack` flag supports controlled
+  CLI demos; runtime `setattack` is available only when launched with
+  `-allow-demo-attacks` (off by default and never used by the app's UI).
 - **Go CLI client (`relay_go/cmd/client`)** — reference implementation of the
   base handshake and message crypto; it does not implement the Flutter approval
   extension, so it is used for primitive/wire parity, not end-to-end interop.
@@ -61,10 +64,15 @@ stateDiagram-v2
 
 `RelayController` owns the protocol state machine. The UI observes it and renders:
 
-- **Secure Chat** — relay connection, peer request, approval popup, progressive
-  handshake feed, conversation, inline inspector, End Session.
-- **Security Lab** — self-contained experiments plus the Wireshark helper.
-- **Settings** — identity, contacts, relay address, presentation.
+- **Chats** — relay connection, peer request, approval popup, progressive
+  handshake feed, conversation, inline inspector, file/disappearing messaging,
+  rekeying and End Session.
+- **Security Center** — real protocol/security telemetry and timeline filtering,
+  identity, contacts, relay address and presentation settings.
+
+Optional external observation/testing is documented separately in
+`docs/EXTERNAL_SECURITY_TESTING.md` and `docs/WIRESHARK_GUIDE.md`; it is not part
+of the normal application architecture.
 
 The progressive handshake feed replays **recorded** `CryptoEvent`s at a chosen
 pace. The protocol itself is never delayed; the composer unlocks only after the

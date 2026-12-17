@@ -21,7 +21,7 @@ runtime events — never hardcoded.
 
 ```bash
 ./scripts/setup.sh            # checks Go/Flutter, fetches deps, builds relay + app
-./scripts/run-relay.sh        # terminal 1: Go relay on the Mac host
+./scripts/run-relay.sh        # terminal 1: Go relay on this machine
 ./scripts/run-alice.sh        # terminal 2: Alice
 ./scripts/run-bob.sh          # terminal 3: Bob
 ```
@@ -138,10 +138,12 @@ ciphertext, 16-byte authentication tag, the authentication/replay result and
 Sender / Relay / Receiver perspectives. Base64 or hex can be selected. Session
 keys are never shown.
 
-### Security Lab
+### Security Lab engine (library and tests)
 
+The isolated lab engine remains in `lib/crypto/lab.dart` and `test/lab_test.dart`.
 Each experiment is self-contained and runs the real protocol code in an isolated
-in-process session — no global attack mode, no live conversation affected.
+in-process session — no global attack mode, no live conversation affected. There
+is no standalone Security Lab section in the normal V2 UI.
 
 - **Message tampering** — an authentic packet decrypts; flipping one ciphertext
   bit makes GCM authentication fail. Actual packet data is displayed.
@@ -152,12 +154,12 @@ in-process session — no global attack mode, no live conversation affected.
   Ed25519 signature; a different identity key claiming the same name fails the
   pinned-fingerprint check. The first-contact TOFU limitation is stated explicitly.
 
-### Wireshark
+### Optional packet observation
 
-`Security Lab → Wireshark observation` shows the current relay address/port, the
-recommended capture interface (`lo0` on macOS), a copyable display filter
-(`tcp.port == <configured port>`) and a capture command. Wireshark remains the
-independent observation tool — YapSafe does not reimplement packet analysis.
+Wireshark/TShark observation is optional and external; YapSafe does not require
+it for normal operation. See `docs/WIRESHARK_GUIDE.md` for capture commands and
+`docs/EXTERNAL_SECURITY_TESTING.md` for how optional external lab testing is
+separated from the normal localhost application.
 
 ## Cryptography
 
@@ -388,7 +390,7 @@ If the build succeeded in Release mode instead, use
 With both windows open:
 
 1. In the first window create the identity `alice`.
-2. Open **Settings → Switch identity**, then create `bob`.
+2. Open **Security Center → Switch identity**, then create `bob`.
 3. Launch again with `YAPSAFE_PROFILE=alice` / `=bob` (or the scripts) — each window
    then starts on its own profile.
 
@@ -465,7 +467,7 @@ lib/
   crypto/ys_crypto.dart        # Ed25519, X25519, HKDF, AES-GCM, replay, session id
   crypto/lab.dart              # isolated Security Lab experiments (real crypto)
   relay/relay_controller.dart  # sockets, login, approval, session lifecycle, events
-  main.dart                    # three-section UI
+  main.dart                    # two-section UI (Chats, Security Center)
 relay_go/
   crypto/                      # Go reference crypto + tests
   cmd/server/                  # relay (login challenge, key directory, forwarding)

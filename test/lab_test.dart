@@ -6,46 +6,70 @@ import 'package:yapsafe_app/relay/relay_controller.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('tampering experiment uses real GCM and rejects the modified packet',
-      () async {
-    final r = await Laboratory.tamper();
-    expect(r.attackRejected, true);
-    expect(r.steps.any((s) => s.title.contains('Authentic decryption succeeds')),
-        true);
-    expect(r.steps.any((s) => s.status == LabStatus.fail), true);
-    expect(r.steps.any((s) => s.title.contains('Authenticated decryption')),
-        true);
+  test('AAD length prefix counts UTF-8 bytes (matches Go len())', () {
+    expect(YSession.aad('é', 'b', 1).sublist(0, 4), [0, 2, 0xc3, 0xa9]);
   });
 
-  test('replay experiment accepts repeated plaintext but rejects a reused packet',
-      () async {
-    final r = await Laboratory.replay();
-    expect(r.attackRejected, true);
-    expect(
-        r.steps.any((s) =>
-            s.status == LabStatus.ok &&
-            s.title.contains('Legitimate repeated plaintext accepted')),
-        true);
-    expect(
-        r.steps.any((s) =>
-            s.title.contains('Replayed packet') && s.status == LabStatus.fail),
-        true);
-    expect(r.verdict, contains('reusing an encrypted packet'));
-  });
+  test(
+    'tampering experiment uses real GCM and rejects the modified packet',
+    () async {
+      final r = await Laboratory.tamper();
+      expect(r.attackRejected, true);
+      expect(
+        r.steps.any((s) => s.title.contains('Authentic decryption succeeds')),
+        true,
+      );
+      expect(r.steps.any((s) => s.status == LabStatus.fail), true);
+      expect(
+        r.steps.any((s) => s.title.contains('Authenticated decryption')),
+        true,
+      );
+    },
+  );
+
+  test(
+    'replay experiment accepts repeated plaintext but rejects a reused packet',
+    () async {
+      final r = await Laboratory.replay();
+      expect(r.attackRejected, true);
+      expect(
+        r.steps.any(
+          (s) =>
+              s.status == LabStatus.ok &&
+              s.title.contains('Legitimate repeated plaintext accepted'),
+        ),
+        true,
+      );
+      expect(
+        r.steps.any(
+          (s) =>
+              s.title.contains('Replayed packet') && s.status == LabStatus.fail,
+        ),
+        true,
+      );
+      expect(r.verdict, contains('reusing an encrypted packet'));
+    },
+  );
 
   test('identity substitution experiment rejects both substitutions', () async {
     final r = await Laboratory.identitySubstitution();
     expect(r.attackRejected, true);
     expect(
-        r.steps.any((s) =>
+      r.steps.any(
+        (s) =>
             s.title.contains('signature no longer matches') &&
-            s.status == LabStatus.ok),
-        true);
+            s.status == LabStatus.ok,
+      ),
+      true,
+    );
     expect(
-        r.steps.any((s) =>
+      r.steps.any(
+        (s) =>
             s.title.contains('does not match the pinned fingerprint') &&
-            s.status == LabStatus.ok),
-        true);
+            s.status == LabStatus.ok,
+      ),
+      true,
+    );
   });
 
   test('lab sessions are isolated from the live controller', () async {

@@ -48,7 +48,7 @@ class ChatMessage {
   final String? fileName;
   final int? fileSize;
   final String? fileSha256;
-  final List<int>? fileBytes;
+  List<int>? fileBytes;
   bool fileSaved;
 
   ChatMessage(
@@ -174,6 +174,11 @@ class IncomingRequest {
   }) : received = DateTime.now();
 }
 
+String initialRelayAddress({String? relay}) {
+  final value = (relay ?? Platform.environment['YAPSAFE_RELAY'] ?? '').trim();
+  return value.isEmpty ? 'localhost:7001' : value;
+}
+
 Future<Directory> _dataDir() async {
   final d = await getApplicationSupportDirectory();
   final subdir = Platform.environment['YAPSAFE_DATA_SUBDIR']?.trim() ?? '';
@@ -259,7 +264,7 @@ class RelayController extends ChangeNotifier {
   Map<String, List<int>> contacts = {};
   String myId = '';
   String peerId = '';
-  String serverAddr = 'localhost:7001';
+  String serverAddr = initialRelayAddress();
 
   Socket? _socket;
   StreamSubscription? _sub;
@@ -303,18 +308,99 @@ class RelayController extends ChangeNotifier {
     return others.length == 1 ? others.first : '';
   }
 
-  final List<ChatMessage> messages = [];
+  final Map<String, List<ChatMessage>> _histories = {};
+  List<ChatMessage> get messages =>
+      _histories.putIfAbsent(peerId, () => <ChatMessage>[]);
   final List<CryptoEvent> events = [];
 
   // Phase 6: encrypted file transfer state (bounded, authenticated chunks).
   final Map<String, _IncomingFile> _incomingFiles = {};
   final Map<String, double> transferProgress = {};
   final Map<String, String> transferLabels = {};
+  int maxRetainedAttachmentBytes = 20 * 1024 * 1024;
+  bool historyDecisionPending = false;
+
+  int get retainedAttachmentBytes {
+    var total = 0;
+    for (final list in _histories.values) {
+      for (final m in list) {
+        total += m.fileBytes?.length ?? 0;
+      }
+    }
+    return total;
+  }
 
   void _clearFileTransfers() {
     _incomingFiles.clear();
     transferProgress.clear();
     transferLabels.clear();
+  }
+
+  void _trimAttachmentBuffers() {
+    var total = retainedAttachmentBytes;
+    if (total <= maxRetainedAttachmentBytes) return;
+    for (final list in _histories.values) {
+      for (final m in list) {
+        if (total <= maxRetainedAttachmentBytes) return;
+        final bytes = m.fileBytes;
+        if (bytes == null) continue;
+        total -= bytes.length;
+        m.fileBytes = null;
+      }
+    }
+  }
+
+  void _purgeDisappearing(String peer) {
+    final list = _histories[peer];
+    if (list == null) return;
+    final removed = <String>{};
+    var removedUnread = 0;
+    list.removeWhere((m) {
+      if (!m.disappearing) return false;
+      _expiryTimers.remove(m.msgId)?.cancel();
+      removed.add(m.msgId);
+      if (m.kind == MsgKind.theirs) removedUnread++;
+      return true;
+    });
+    if (removedUnread > 0) {
+      final left = (unreadCounts[peer] ?? 0) - removedUnread;
+      if (left > 0) {
+        unreadCounts[peer] = left;
+      } else {
+        unreadCounts.remove(peer);
+      }
+    }
+    if (removed.contains(firstUnreadMsgId[peer])) {
+      firstUnreadMsgId.remove(peer);
+    }
+  }
+
+  void _deleteHistory(String peer) {
+    final list = _histories.remove(peer);
+    if (list != null) {
+      for (final m in list) {
+        _expiryTimers.remove(m.msgId)?.cancel();
+        m.fileBytes = null;
+      }
+    }
+    unreadCounts.remove(peer);
+    firstUnreadMsgId.remove(peer);
+  }
+
+  void keepHistoryAfterRemoteEnd() {
+    historyDecisionPending = false;
+    notifyListeners();
+  }
+
+  void deleteHistoryAfterRemoteEnd() {
+    _deleteHistory(peerId);
+    historyDecisionPending = false;
+    notifyListeners();
+  }
+
+  void deleteHistory({String? peer}) {
+    _deleteHistory(peer ?? peerId);
+    notifyListeners();
   }
 
   // Phase 7: disappearing text messages.
@@ -416,7 +502,16 @@ class RelayController extends ChangeNotifier {
     verifiedPeers
       ..clear()
       ..addAll(await loadVerified(id));
-    messages.clear();
+    _cancelExpiryTimers();
+    for (final list in _histories.values) {
+      for (final m in list) {
+        m.fileBytes = null;
+      }
+    }
+    _histories.clear();
+    unreadCounts.clear();
+    firstUnreadMsgId.clear();
+    historyDecisionPending = false;
     events.clear();
     messagesEncrypted = 0;
     messagesDecrypted = 0;
@@ -511,7 +606,7 @@ class RelayController extends ChangeNotifier {
     _cancelExpiryTimers();
     unreadCounts.clear();
     firstUnreadMsgId.clear();
-    messages.clear();
+    historyDecisionPending = false;
     events.clear();
     onlinePeers.clear();
     presenceLoaded = false;
@@ -582,6 +677,7 @@ class RelayController extends ChangeNotifier {
     _sessionRequestedByMe = false;
     _resetApproval();
     if (wasSecure) {
+      _purgeDisappearing(peerId);
       sessionEnded = true;
       sessionEndNotice = 'Disconnected from the relay; session keys discarded.';
       _emit(
@@ -611,6 +707,7 @@ class RelayController extends ChangeNotifier {
     sessionStartedAt = null;
     _resetApproval();
     if (wasSecure) {
+      _purgeDisappearing(peerId);
       sessionEnded = true;
       sessionEndNotice =
           'Relay connection lost — the secure session was terminated.';
@@ -981,7 +1078,7 @@ class RelayController extends ChangeNotifier {
     // peer is offline we simply wait for them (no exception, no popup).
     final peerIsOffline = presenceLoaded && !onlinePeers.contains(p);
     _sessionRequestedByMe = true;
-    if (p != peerId) messages.clear();
+    historyDecisionPending = false;
     peerId = p;
     _session = null;
     _next = null;
@@ -1022,8 +1119,9 @@ class RelayController extends ChangeNotifier {
   }
 
   /// Ends the active session locally and notifies the peer with an
-  /// authenticated, session-bound termination message.
-  Future<void> endSession() async {
+  /// authenticated, session-bound termination message. History is kept in
+  /// memory unless [keepHistory] is false; the peer decides independently.
+  Future<void> endSession({bool keepHistory = true}) async {
     final s = _session;
     if (s == null) return;
     final sid = s.id;
@@ -1034,7 +1132,11 @@ class RelayController extends ChangeNotifier {
       'to': peerId,
       'body': {'session_id': sid, 'signature': b64(sig)},
     });
-    _teardownSession(byPeer: false, reason: 'You ended the session.');
+    _teardownSession(
+      byPeer: false,
+      reason: 'You ended the session.',
+      keepHistory: keepHistory,
+    );
   }
 
   /// Unambiguous, domain-separated byte string for a termination notice.
@@ -1097,8 +1199,13 @@ class RelayController extends ChangeNotifier {
     _teardownSession(byPeer: true, reason: '$from ended the session.');
   }
 
-  void _teardownSession({required bool byPeer, required String reason}) {
+  void _teardownSession({
+    required bool byPeer,
+    required String reason,
+    bool keepHistory = true,
+  }) {
     if (_session == null) return;
+    final peer = peerId;
     _clearFileTransfers();
     _resetRekeyState();
     _sessionRequestedByMe = false;
@@ -1117,6 +1224,20 @@ class RelayController extends ChangeNotifier {
     sessionStartedAt = null;
     sessionEnded = true;
     sessionEndNotice = reason;
+    if (keepHistory) {
+      _purgeDisappearing(peer);
+      if (_histories[peer]?.isNotEmpty ?? false) {
+        _histories[peer]!.add(
+          ChatMessage(
+            MsgKind.system,
+            '$reason Conversation history kept in RAM until app exit.',
+          ),
+        );
+      }
+    } else {
+      _deleteHistory(peer);
+    }
+    historyDecisionPending = byPeer && keepHistory;
     _emit(
       'SESSION_TERMINATED',
       'Session',
@@ -1125,7 +1246,6 @@ class RelayController extends ChangeNotifier {
       explain:
           'Session keys are discarded. A new session needs fresh approval, new ephemeral keys and a new session id.',
     );
-    _system(reason);
     notifyListeners();
   }
 
@@ -1214,6 +1334,7 @@ class RelayController extends ChangeNotifier {
     _pendingRequestId = ridHex;
     awaitingApproval = true;
     approved = false;
+    historyDecisionPending = false;
     sessionEnded = false;
     sessionEndNotice = null;
     waitingForPeerOnline = false;
@@ -1365,6 +1486,7 @@ class RelayController extends ChangeNotifier {
     incomingRequest = null;
     if (req == null) return;
     _sessionRequestedByMe = false;
+    historyDecisionPending = false;
     peerId = req.from; // ensure handshake targets the requester
     needsVerification = false;
     final rid = hexToBytes(req.requestId);
@@ -1823,6 +1945,7 @@ class RelayController extends ChangeNotifier {
     List<int>? aadBytes;
     List<int>? tag;
     YSession? used;
+    String? nextErr;
     if (_next != null) {
       try {
         (clear, aadBytes, tag) = await _next!.decrypt(m);
@@ -1838,8 +1961,9 @@ class RelayController extends ChangeNotifier {
         );
         _activateSession(unverified);
         return;
-      } catch (_) {
+      } catch (err) {
         clear = null;
+        nextErr = '$err';
       }
     }
     if (clear == null && _session != null) {
@@ -1865,6 +1989,7 @@ class RelayController extends ChangeNotifier {
             'Messaging',
             'Rejected message seq ${m.seq} (bad tag / tampered)',
             ok: false,
+            data: {'reason': msg},
           );
         }
         _error('REJECTED message seq ${m.seq}: $msg');
@@ -1873,7 +1998,15 @@ class RelayController extends ChangeNotifier {
     }
     if (clear == null) {
       authFailures++;
-      _error('REJECTED message seq ${m.seq}: decryption failed');
+      final reason = nextErr ?? 'decryption failed';
+      _emit(
+        'AUTHENTICATION_FAILED',
+        'Messaging',
+        'Rejected message seq ${m.seq} (bad tag / tampered)',
+        ok: false,
+        data: {'reason': reason},
+      );
+      _error('REJECTED message seq ${m.seq}: $reason');
       return;
     }
     if (clear.isEmpty) {
@@ -1997,6 +2130,20 @@ class RelayController extends ChangeNotifier {
           'FILE_TRANSFER_REJECTED',
           'Files',
           'Rejected disallowed file type',
+          ok: false,
+        );
+        return;
+      }
+      final pendingBytes = _incomingFiles.values.fold<int>(
+        0,
+        (sum, f) => sum + f.size,
+      );
+      if (pendingBytes + size > maxRetainedAttachmentBytes) {
+        authFailures++;
+        _emit(
+          'FILE_TRANSFER_REJECTED',
+          'Files',
+          'Rejected file transfer: memory limit exceeded',
           ok: false,
         );
         return;
@@ -2126,6 +2273,7 @@ class RelayController extends ChangeNotifier {
       fileBytes: bytes,
     );
     messages.add(fileMsg);
+    _trimAttachmentBuffers();
     _noteUnread(from, fileMsg);
   }
 
@@ -2466,6 +2614,7 @@ class RelayController extends ChangeNotifier {
         fileBytes: List<int>.of(bytes),
       ),
     );
+    _trimAttachmentBuffers();
     notifyListeners();
   }
 
@@ -2473,13 +2622,17 @@ class RelayController extends ChangeNotifier {
   /// destination. Never auto-opens files.
   Future<void> saveReceivedFile(String msgId, String destination) async {
     final msg = messages.where((m) => m.msgId == msgId).firstOrNull;
-    if (msg == null || !msg.isFile || msg.fileBytes == null) {
+    if (msg == null || !msg.isFile) {
       throw Exception('file message not found');
+    }
+    final bytes = msg.fileBytes;
+    if (bytes == null) {
+      throw Exception('file content is no longer retained in memory');
     }
     final dest = destination.trim();
     if (dest.isEmpty) throw Exception('choose a save destination');
     final file = File(dest);
-    await file.writeAsBytes(msg.fileBytes!, flush: true);
+    await file.writeAsBytes(bytes, flush: true);
     await _restrictMode(file, '600');
     msg.fileSaved = true;
     _emit('FILE_SAVED', 'Files', 'Saved received file as requested', ok: true);

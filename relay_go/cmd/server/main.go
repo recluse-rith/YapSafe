@@ -101,9 +101,9 @@ func handle(nc net.Conn) {
 
 	var login Envelope
 	var proof ys.LoginProof
-	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &login) != nil || login.Type != "login" || login.From == "" ||
+	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &login) != nil || login.Type != "login" || login.From == "" || len(login.From) > 64 ||
 		json.Unmarshal(login.Body, &proof) != nil || !ys.VerifyLogin(login.From, challenge, &proof) {
-		c.send(Envelope{Type: "error", Text: "first message must be a login signed with your identity key"})
+		c.send(Envelope{Type: "error", Text: "first message must be a login (name up to 64 bytes) signed with your identity key"})
 		return
 	}
 	name := login.From

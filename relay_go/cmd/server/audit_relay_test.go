@@ -219,6 +219,18 @@ func TestAuditBlockedBroadcastDoesNotStallGlobalLock(t *testing.T) {
 	}
 }
 
+func TestAuditRelayRejectsOverlongLoginName(t *testing.T) {
+	resetRelayState(t)
+	id := mustIdentity(t, "alice")
+	c := dialHandle(t)
+	defer c.close()
+	longName := strings.Repeat("a", 65)
+	got := c.login(t, id, longName)
+	if got.Type != "error" || !strings.Contains(got.Text, "up to 64 bytes") {
+		t.Fatalf("overlong login name accepted: type=%q text=%q", got.Type, got.Text)
+	}
+}
+
 func mustIdentity(t *testing.T, id string) *ys.Identity {
 	t.Helper()
 	i, err := ys.GenerateIdentity(id)

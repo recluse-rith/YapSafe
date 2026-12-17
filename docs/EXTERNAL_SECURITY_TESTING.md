@@ -1,13 +1,13 @@
 # External Security Testing (YapSafe V2)
 
 This guide separates the normal application topology from optional external
-observation used for authorized course demonstrations. The Go relay stays on the
-Mac host; Kali is an optional external observer/testing machine, never part of
-application infrastructure.
+observation used for authorized course demonstrations. The Go relay runs on a
+chosen relay host (the local machine by default); Kali is an optional external
+observer/testing machine, never part of application infrastructure.
 
 ## 1. Normal topology
 
-`Alice (Flutter) -> Go relay on Mac host (TCP 7001) -> Bob (Flutter)`
+`Alice (Flutter) -> Go relay on chosen host (TCP 7001 by default) -> Bob (Flutter)`
 
 Both clients connect outbound to the relay. The relay forwards opaque envelopes
 and never receives identity seeds, X25519 private keys, session keys, plaintext

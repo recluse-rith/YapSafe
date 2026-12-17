@@ -227,7 +227,7 @@ class Initiator {
     return YSession.create(
       myId: me.id,
       peerId: peerId,
-      shared: await shared.extractBytes(),
+      shared: _checkShared(await shared.extractBytes()),
       ephA: ephPub,
       ephB: reply.ephPub,
       iAmInitiator: true,
@@ -279,7 +279,7 @@ Future<RespondResult> respond(
   final session = await YSession.create(
     myId: me.id,
     peerId: hello.from,
-    shared: await shared.extractBytes(),
+    shared: _checkShared(await shared.extractBytes()),
     ephA: hello.ephPub,
     ephB: ephPub,
     iAmInitiator: false,
@@ -453,10 +453,17 @@ class YSession {
       return (clear, aadBytes, mac);
     } catch (_) {
       throw SessionException(
-        'decryption failed: message was tampered with or used the wrong key',
+        'decryption failed (GCM tag invalid): message was tampered with or used the wrong key',
       );
     }
   }
+}
+
+List<int> _checkShared(List<int> shared) {
+  if (shared.every((b) => b == 0)) {
+    throw HandshakeException('bad ephemeral key');
+  }
+  return shared;
 }
 
 List<int> _randomBytes(int n) {

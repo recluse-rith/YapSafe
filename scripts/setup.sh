@@ -39,6 +39,6 @@ if [ "${1:-}" != "--no-build" ]; then
 fi
 
 echo "Setup complete. Next:"
-echo "  ./scripts/run-relay.sh        # terminal 1 (Go relay on this Mac)"
+echo "  ./scripts/run-relay.sh        # terminal 1 (Go relay on this machine)"
 echo "  ./scripts/run-alice.sh        # terminal 2"
 echo "  ./scripts/run-bob.sh          # terminal 3"

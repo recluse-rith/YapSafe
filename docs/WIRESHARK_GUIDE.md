@@ -5,6 +5,14 @@ never message plaintext or keys.
 
 The relay port is configurable; examples use **7001**.
 
+## One-command proof
+
+```bash
+bash scripts/prove_secrecy.sh
+```
+
+Runs the real relay and two Go reference CLI clients (primitive/wire parity, not the Flutter GUI), captures loopback traffic with `tcpdump` (asks for sudo), sends a random secret and checks it never appears in the captured bytes. It then runs the relay as a MITM (`-attack mitm`) and as a packet tamperer (`-attack tamper`) and checks both attacks are detected and rejected. The capture is saved to `build/secrecy_capture.pcap` for Wireshark.
+
 ## macOS (loopback)
 
 ```bash
